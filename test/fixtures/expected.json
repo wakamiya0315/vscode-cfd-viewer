@@ -1,0 +1,407 @@
+{
+ "image.vti": {
+  "arrays": {
+   "cell:c": {
+    "components": 1,
+    "max": 10.0,
+    "min": 0.0,
+    "sum": 30.0
+   },
+   "point:phi": {
+    "components": 1,
+    "max": 23.0,
+    "min": 0.0,
+    "sum": 276.0
+   }
+  },
+  "n_cells": 6,
+  "n_points": 24,
+  "n_surface_polys": 22
+ },
+ "mixed_appended_b64_u64.vtu": {
+  "arrays": {
+   "cell:U": {
+    "components": 3,
+    "max": 8.0,
+    "min": -4.0,
+    "sum": 27.0
+   },
+   "cell:id": {
+    "components": 1,
+    "max": 8.0,
+    "min": 0.0,
+    "sum": 36.0
+   },
+   "cell:pressure": {
+    "components": 1,
+    "max": 200.0,
+    "min": 100.0,
+    "sum": 1350.0
+   },
+   "point:T": {
+    "components": 1,
+    "max": 390.0,
+    "min": 300.0,
+    "sum": 10280.0
+   }
+  },
+  "n_cells": 9,
+  "n_points": 31,
+  "n_surface_polys": 33
+ },
+ "mixed_appended_b64_zlib_u32.vtu": {
+  "arrays": {
+   "cell:U": {
+    "components": 3,
+    "max": 8.0,
+    "min": -4.0,
+    "sum": 27.0
+   },
+   "cell:id": {
+    "components": 1,
+    "max": 8.0,
+    "min": 0.0,
+    "sum": 36.0
+   },
+   "cell:pressure": {
+    "components": 1,
+    "max": 200.0,
+    "min": 100.0,
+    "sum": 1350.0
+   },
+   "point:T": {
+    "components": 1,
+    "max": 390.0,
+    "min": 300.0,
+    "sum": 10280.0
+   }
+  },
+  "n_cells": 9,
+  "n_points": 31,
+  "n_surface_polys": 33
+ },
+ "mixed_appended_raw_u32.vtu": {
+  "arrays": {
+   "cell:U": {
+    "components": 3,
+    "max": 8.0,
+    "min": -4.0,
+    "sum": 27.0
+   },
+   "cell:id": {
+    "components": 1,
+    "max": 8.0,
+    "min": 0.0,
+    "sum": 36.0
+   },
+   "cell:pressure": {
+    "components": 1,
+    "max": 200.0,
+    "min": 100.0,
+    "sum": 1350.0
+   },
+   "point:T": {
+    "components": 1,
+    "max": 390.0,
+    "min": 300.0,
+    "sum": 10280.0
+   }
+  },
+  "n_cells": 9,
+  "n_points": 31,
+  "n_surface_polys": 33
+ },
+ "mixed_appended_raw_zlib_u64.vtu": {
+  "arrays": {
+   "cell:U": {
+    "components": 3,
+    "max": 8.0,
+    "min": -4.0,
+    "sum": 27.0
+   },
+   "cell:id": {
+    "components": 1,
+    "max": 8.0,
+    "min": 0.0,
+    "sum": 36.0
+   },
+   "cell:pressure": {
+    "components": 1,
+    "max": 200.0,
+    "min": 100.0,
+    "sum": 1350.0
+   },
+   "point:T": {
+    "components": 1,
+    "max": 390.0,
+    "min": 300.0,
+    "sum": 10280.0
+   }
+  },
+  "n_cells": 9,
+  "n_points": 31,
+  "n_surface_polys": 33
+ },
+ "mixed_ascii.vtk": {
+  "arrays": {
+   "cell:U": {
+    "components": 3,
+    "max": 8.0,
+    "min": -4.0,
+    "sum": 27.0
+   },
+   "cell:id": {
+    "components": 1,
+    "max": 8.0,
+    "min": 0.0,
+    "sum": 36.0
+   },
+   "cell:pressure": {
+    "components": 1,
+    "max": 200.0,
+    "min": 100.0,
+    "sum": 1350.0
+   },
+   "point:T": {
+    "components": 1,
+    "max": 390.0,
+    "min": 300.0,
+    "sum": 10280.0
+   }
+  },
+  "n_cells": 9,
+  "n_points": 31,
+  "n_surface_polys": 33
+ },
+ "mixed_ascii.vtu": {
+  "arrays": {
+   "cell:U": {
+    "components": 3,
+    "max": 8.0,
+    "min": -4.0,
+    "sum": 27.0
+   },
+   "cell:id": {
+    "components": 1,
+    "max": 8.0,
+    "min": 0.0,
+    "sum": 36.0
+   },
+   "cell:pressure": {
+    "components": 1,
+    "max": 200.0,
+    "min": 100.0,
+    "sum": 1350.0
+   },
+   "point:T": {
+    "components": 1,
+    "max": 390.0,
+    "min": 300.0,
+    "sum": 10280.0
+   }
+  },
+  "n_cells": 9,
+  "n_points": 31,
+  "n_surface_polys": 33
+ },
+ "mixed_bigendian.vtu": {
+  "arrays": {
+   "cell:U": {
+    "components": 3,
+    "max": 8.0,
+    "min": -4.0,
+    "sum": 27.0
+   },
+   "cell:id": {
+    "components": 1,
+    "max": 8.0,
+    "min": 0.0,
+    "sum": 36.0
+   },
+   "cell:pressure": {
+    "components": 1,
+    "max": 200.0,
+    "min": 100.0,
+    "sum": 1350.0
+   },
+   "point:T": {
+    "components": 1,
+    "max": 390.0,
+    "min": 300.0,
+    "sum": 10280.0
+   }
+  },
+  "n_cells": 9,
+  "n_points": 31,
+  "n_surface_polys": 33
+ },
+ "mixed_binary.vtk": {
+  "arrays": {
+   "cell:U": {
+    "components": 3,
+    "max": 8.0,
+    "min": -4.0,
+    "sum": 27.0
+   },
+   "cell:id": {
+    "components": 1,
+    "max": 8.0,
+    "min": 0.0,
+    "sum": 36.0
+   },
+   "cell:pressure": {
+    "components": 1,
+    "max": 200.0,
+    "min": 100.0,
+    "sum": 1350.0
+   },
+   "point:T": {
+    "components": 1,
+    "max": 390.0,
+    "min": 300.0,
+    "sum": 10280.0
+   }
+  },
+  "n_cells": 9,
+  "n_points": 31,
+  "n_surface_polys": 33
+ },
+ "mixed_binary_u32.vtu": {
+  "arrays": {
+   "cell:U": {
+    "components": 3,
+    "max": 8.0,
+    "min": -4.0,
+    "sum": 27.0
+   },
+   "cell:id": {
+    "components": 1,
+    "max": 8.0,
+    "min": 0.0,
+    "sum": 36.0
+   },
+   "cell:pressure": {
+    "components": 1,
+    "max": 200.0,
+    "min": 100.0,
+    "sum": 1350.0
+   },
+   "point:T": {
+    "components": 1,
+    "max": 390.0,
+    "min": 300.0,
+    "sum": 10280.0
+   }
+  },
+  "n_cells": 9,
+  "n_points": 31,
+  "n_surface_polys": 33
+ },
+ "mixed_binary_zlib_u64.vtu": {
+  "arrays": {
+   "cell:U": {
+    "components": 3,
+    "max": 8.0,
+    "min": -4.0,
+    "sum": 27.0
+   },
+   "cell:id": {
+    "components": 1,
+    "max": 8.0,
+    "min": 0.0,
+    "sum": 36.0
+   },
+   "cell:pressure": {
+    "components": 1,
+    "max": 200.0,
+    "min": 100.0,
+    "sum": 1350.0
+   },
+   "point:T": {
+    "components": 1,
+    "max": 390.0,
+    "min": 300.0,
+    "sum": 10280.0
+   }
+  },
+  "n_cells": 9,
+  "n_points": 31,
+  "n_surface_polys": 33
+ },
+ "rect.vtr": {
+  "arrays": {
+   "cell:k": {
+    "components": 1,
+    "max": 5.0,
+    "min": 0.0,
+    "sum": 15.0
+   }
+  },
+  "n_cells": 6,
+  "n_points": 24,
+  "n_surface_polys": 22
+ },
+ "sphere.vtk": {
+  "arrays": {
+   "cell:area": {
+    "components": 1,
+    "max": 0.028074343585,
+    "min": 0.012089959138,
+    "sum": 2.9931945975520002
+   },
+   "point:Normals": {
+    "components": 3,
+    "max": 1.0,
+    "min": -1.0,
+    "sum": 0.0
+   },
+   "point:height": {
+    "components": 1,
+    "max": 0.5,
+    "min": -0.5,
+    "sum": 0.0
+   }
+  },
+  "n_cells": 144,
+  "n_points": 74,
+  "n_surface_polys": 144
+ },
+ "sphere.vtp": {
+  "arrays": {
+   "cell:area": {
+    "components": 1,
+    "max": 0.028074343584828968,
+    "min": 0.012089959137531464,
+    "sum": 2.9931945975564984
+   },
+   "point:Normals": {
+    "components": 3,
+    "max": 1.0,
+    "min": -1.0,
+    "sum": 0.0
+   },
+   "point:height": {
+    "components": 1,
+    "max": 0.5,
+    "min": -0.5,
+    "sum": 0.0
+   }
+  },
+  "n_cells": 144,
+  "n_points": 74,
+  "n_surface_polys": 144
+ },
+ "struct.vts": {
+  "arrays": {
+   "point:w": {
+    "components": 1,
+    "max": 2.0,
+    "min": 0.0,
+    "sum": 24.0
+   }
+  },
+  "n_cells": 6,
+  "n_points": 24,
+  "n_surface_polys": 22
+ }
+}

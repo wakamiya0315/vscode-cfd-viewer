@@ -1,0 +1,66 @@
+<VTKFile type="UnstructuredGrid" version="2.3" byte_order="LittleEndian" header_type="UInt64" compressor="vtkZLibDataCompressor">
+  <UnstructuredGrid>
+    <Piece NumberOfPoints="31" NumberOfCells="9">
+      <PointData Scalars="T">
+        <DataArray type="Float64" Name="T" format="binary" RangeMin="300" RangeMax="390">
+          AQAAAAAAAAAAgAAAAAAAAPgAAAAAAAAANAAAAAAAAAA=eF5jYACCA0UOIIohoRhCM5RAaGqJLyBAO5RCaHT9MP4DqHxDGXn8A+UQOqECzgcAXcsmUw==
+        </DataArray>
+      </PointData>
+      <CellData Scalars="pressure">
+        <DataArray type="Float64" Name="pressure" format="binary" RangeMin="100" RangeMax="200">
+          AQAAAAAAAAAAgAAAAAAAAEgAAAAAAAAAKwAAAAAAAAA=eF5jYACBSAcwpRADoR3iIbRBIoQ+kAShA1Ig9INUCF2QDqEZMh0AEEcIoQ==
+        </DataArray>
+        <DataArray type="Float32" Name="U" NumberOfComponents="3" format="binary" RangeMin="1" RangeMax="9">
+          AQAAAAAAAAAAgAAAAAAAAGwAAAAAAAAAOQAAAAAAAAA=eF5jYICBBnsIZtgPpR2ANJTtAGQfgLIbgGyGAxD2AiBbAco+AGQ7QNkPgOwEKJvBEUiD2QDi5RS1
+          <InformationKey name="L2_NORM_RANGE" location="vtkDataArray" length="2">
+            <Value index="0">
+              1
+            </Value>
+            <Value index="1">
+              9
+            </Value>
+          </InformationKey>
+        </DataArray>
+        <DataArray type="Int32" Name="id" format="binary" RangeMin="0" RangeMax="8">
+          AQAAAAAAAAAAgAAAAAAAACQAAAAAAAAAHwAAAAAAAAA=eF4NwwESADAEwLAaxv9frLkLQPg5XW5/j9cHAgQAJQ==
+        </DataArray>
+      </CellData>
+      <Points>
+        <DataArray type="Float64" Name="Points" NumberOfComponents="3" format="binary" RangeMin="0" RangeMax="9">
+          AQAAAAAAAAAAgAAAAAAAAOgCAAAAAAAAcAAAAAAAAAA=eF6FkLERgDAMA1NSUlBQciwS7z8FIzACjQTH5wRqfH4rcpLWvnT2MKjAJZ5zP+RV4FA6f/cVOPq/yvu4TuKUOffRzxzmz+JHf9dB8qV/tPieBXNrDdx+7rGfnPmeM9+c+fSTb+LUHrj9zz0vAikt8g==
+          <InformationKey name="L2_NORM_RANGE" location="vtkDataArray" length="2">
+            <Value index="0">
+              0
+            </Value>
+            <Value index="1">
+              9
+            </Value>
+          </InformationKey>
+        </DataArray>
+      </Points>
+      <Cells>
+        <DataArray type="Int64" Name="connectivity" format="binary" RangeMin="0" RangeMax="30">
+          AQAAAAAAAAAAgAAAAAAAAIABAAAAAAAAXQAAAAAAAAA=eF5dzzcOwEAIRFGcc5Rzuv8xXfhPYWietMsgMPsqwBgjTDHDEgtULsQENUe5HCvUHOVqVF79LSqnvgY719ej31v7Du7d3zPihDMuuOKGOx544oU3PvYv/b89twJV
+        </DataArray>
+        <DataArray type="Int64" Name="offsets" format="binary" RangeMin="8" RangeMax="48">
+          AQAAAAAAAAAAgAAAAAAAAEgAAAAAAAAAIAAAAAAAAAA=eF7jYIAAASgtBqWlobQ8lFaG0tpQWg9KG0BpACIIARU=
+        </DataArray>
+        <DataArray type="UInt8" Name="types" format="binary" RangeMin="3" RangeMax="42">
+          AQAAAAAAAAAAgAAAAAAAAAkAAAAAAAAAEQAAAAAAAAA=eF7j4eHl4+LSYmUGAAJpAHo=
+        </DataArray>
+        <DataArray type="Int64" Name="face_connectivity" format="binary" RangeMin="20" RangeMax="27">
+          AQAAAAAAAAAAgAAAAAAAAMAAAAAAAAAAOAAAAAAAAAA=eF5dzbkBACAMw0CG4Gf/PSnwNaRRIzm1vOvhCFs4wxWecIf183k6u3y9P3o+T2eXr/fnAtpwAjU=
+        </DataArray>
+        <DataArray type="Int64" Name="face_offsets" format="binary" RangeMin="4" RangeMax="24">
+          AQAAAAAAAAAAgAAAAAAAADAAAAAAAAAAGAAAAAAAAAA=eF5jYYAADijNA6UFoLQIlJaA0gAHMABV
+        </DataArray>
+        <DataArray type="Int64" Name="polyhedron_to_faces" format="binary" RangeMin="0" RangeMax="5">
+          AQAAAAAAAAAAgAAAAAAAADAAAAAAAAAAGAAAAAAAAAA=eF5jYIAARijNBKWZoTQLlGaF0gABSAAQ
+        </DataArray>
+        <DataArray type="Int64" Name="polyhedron_offsets" format="binary" RangeMin="0" RangeMax="6">
+          AQAAAAAAAAAAgAAAAAAAAEgAAAAAAAAADgAAAAAAAAA=eF5jYCANsOGgAQFoABM=
+        </DataArray>
+      </Cells>
+    </Piece>
+  </UnstructuredGrid>
+</VTKFile>

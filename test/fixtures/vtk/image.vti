@@ -1,0 +1,16 @@
+<VTKFile type="ImageData" version="0.1" byte_order="LittleEndian" header_type="UInt32" compressor="vtkZLibDataCompressor">
+  <ImageData WholeExtent="0 3 0 2 0 1" Origin="1 2 3" Spacing="0.5 1 2" Direction="1 0 0 0 1 0 0 0 1">
+  <Piece Extent="0 3 0 2 0 1">
+    <PointData Scalars="phi">
+      <DataArray type="Float64" Name="phi" format="binary" RangeMin="0" RangeMax="23">
+        AQAAAACAAADAAAAARAAAAA==eF5NxisKgEAAQMGNGw0Gg0FERETEv9G9/2n2CAYn+Mq8EP7lx6SPyIIlK9Zs2LJjz4EjJ85cuHLjzoMnL97pBXsECeQ=
+      </DataArray>
+    </PointData>
+    <CellData Scalars="c">
+      <DataArray type="Float64" Name="c" format="binary" RangeMin="0" RangeMax="10">
+        AQAAAACAAAAwAAAAGAAAAA==eF5jYEABDhBKAEpLQGkFKK3iAAAaSAGt
+      </DataArray>
+    </CellData>
+  </Piece>
+  </ImageData>
+</VTKFile>

@@ -1,0 +1,180 @@
+{
+  "name": "cfd-viewer",
+  "displayName": "CFD Viewer",
+  "description": "View CFD results and meshes (VTK, OpenFOAM, pycatalyticFoam) in 3D inside VS Code.",
+  "version": "0.0.1",
+  "publisher": "wakamiya0315",
+  "license": "MIT",
+  "author": {
+    "name": "Taishiro Wakamiya"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wakamiya0315/vscode-cfd-viewer.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wakamiya0315/vscode-cfd-viewer/issues"
+  },
+  "homepage": "https://github.com/wakamiya0315/vscode-cfd-viewer#readme",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#1e2430",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization",
+    "Data Science",
+    "Other"
+  ],
+  "keywords": [
+    "CFD",
+    "VTK",
+    "OpenFOAM",
+    "mesh",
+    "vtu",
+    "catalyticFoam",
+    "pycatalyticFoam",
+    "fluid dynamics",
+    "scientific visualization"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "cfdViewer.viewer",
+        "displayName": "CFD Viewer",
+        "selector": [
+          {
+            "filenamePattern": "*.vtu"
+          },
+          {
+            "filenamePattern": "*.vtp"
+          },
+          {
+            "filenamePattern": "*.vts"
+          },
+          {
+            "filenamePattern": "*.vtr"
+          },
+          {
+            "filenamePattern": "*.vti"
+          },
+          {
+            "filenamePattern": "*.vtm"
+          },
+          {
+            "filenamePattern": "*.pvd"
+          },
+          {
+            "filenamePattern": "*.vtk"
+          },
+          {
+            "filenamePattern": "*.series"
+          },
+          {
+            "filenamePattern": "*.foam"
+          },
+          {
+            "filenamePattern": "*.OpenFOAM"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "command": "cfdViewer.open",
+        "title": "Open in CFD Viewer",
+        "category": "CFD Viewer"
+      },
+      {
+        "command": "cfdViewer.openDialog",
+        "title": "Open File or OpenFOAM Case...",
+        "category": "CFD Viewer"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "cfdViewer.open",
+          "group": "navigation@90"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "cfdViewer.open",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "CFD Viewer",
+      "properties": {
+        "cfdViewer.background": {
+          "type": "string",
+          "enum": [
+            "theme",
+            "dark",
+            "light",
+            "white",
+            "black"
+          ],
+          "enumDescriptions": [
+            "Follow the editor background of the current color theme.",
+            "Dark gray gradient.",
+            "Light gray gradient.",
+            "Plain white (useful for figures).",
+            "Plain black."
+          ],
+          "default": "theme",
+          "description": "Background of the 3D view."
+        },
+        "cfdViewer.colormap": {
+          "type": "string",
+          "enum": [
+            "Turbo",
+            "Viridis",
+            "Plasma",
+            "Inferno",
+            "Cool to Warm",
+            "Jet",
+            "Blue-White-Red",
+            "Grayscale"
+          ],
+          "default": "Turbo",
+          "description": "Default color map for new views."
+        },
+        "cfdViewer.loadCompanionFiles": {
+          "type": "boolean",
+          "default": true,
+          "description": "When a numbered VTK file such as cells_0.5.vtu is opened, also load the other numbered files in the same folder that have exactly the same times (for example catalyst_0.5.vtp written by pycatalyticFoam) as extra parts."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "node scripts/build.mjs --tests && node --test \"out/test/*.test.js\"",
+    "preview": "node scripts/build.mjs && node scripts/preview-server.mjs",
+    "package": "vsce package",
+    "vscode:prepublish": "node scripts/build.mjs --production"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/three": "^0.187.0",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0",
+    "typescript": "^7.0.2"
+  }
+}

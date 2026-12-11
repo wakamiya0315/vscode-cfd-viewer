@@ -1,0 +1,387 @@
+:root {
+  --fg: var(--vscode-foreground, #cccccc);
+  --muted: var(--vscode-descriptionForeground, #9da5b4);
+  --side-bg: var(--vscode-sideBar-background, #1f2329);
+  --border: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  --accent: var(--vscode-focusBorder, #4f8ff7);
+  --sel-bg: var(--vscode-list-activeSelectionBackground, #2f4a6e);
+  --sel-fg: var(--vscode-list-activeSelectionForeground, #ffffff);
+  --hover-bg: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.15));
+  --input-bg: var(--vscode-input-background, #2a2d33);
+  --input-fg: var(--vscode-input-foreground, #cccccc);
+  --input-border: var(--vscode-input-border, rgba(128, 128, 128, 0.35));
+  --btn-bg: var(--vscode-button-secondaryBackground, #3a3f47);
+  --btn-fg: var(--vscode-button-secondaryForeground, #e6e6e6);
+  --btn-hover: var(--vscode-button-secondaryHoverBackground, #474d57);
+  --font: var(--vscode-font-family, system-ui, -apple-system, "Segoe UI", sans-serif);
+  --mono: var(--vscode-editor-font-family, ui-monospace, Menlo, Consolas, monospace);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 12px;
+}
+
+.layout {
+  display: flex;
+  height: 100%;
+}
+
+.sidebar {
+  width: 250px;
+  min-width: 210px;
+  flex: none;
+  overflow-y: auto;
+  background: var(--side-bg);
+  border-right: 1px solid var(--border);
+  padding: 10px 10px 24px;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.logo {
+  color: var(--accent);
+  font-size: 16px;
+}
+
+.source {
+  color: var(--muted);
+  font-size: 11px;
+  margin: 2px 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+section {
+  border-top: 1px solid var(--border);
+  padding: 8px 0 6px;
+}
+
+h2 {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.hidden {
+  display: none !important;
+}
+
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+  cursor: pointer;
+}
+
+select,
+input[type="text"],
+input[type="search"] {
+  width: 100%;
+  background: var(--input-bg);
+  color: var(--input-fg);
+  border: 1px solid var(--input-border);
+  border-radius: 3px;
+  padding: 3px 5px;
+  font: inherit;
+}
+
+.range input {
+  width: 0;
+  flex: 1;
+  font-family: var(--mono);
+}
+
+input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+button {
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 3px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--btn-hover);
+}
+
+button.small {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+button.link {
+  background: none;
+  color: var(--accent);
+  padding: 0;
+  font-size: 11px;
+}
+
+.seg {
+  gap: 0;
+}
+
+.seg button {
+  flex: 1;
+  border-radius: 0;
+  border-right: 1px solid var(--side-bg);
+}
+
+.seg button:first-child {
+  border-radius: 3px 0 0 3px;
+}
+
+.seg button:last-child {
+  border-radius: 0 3px 3px 0;
+  border-right: none;
+}
+
+.seg button.on {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+
+.tree label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 2px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tree label:hover {
+  background: var(--hover-bg);
+}
+
+.tree .part .name {
+  font-weight: 600;
+}
+
+.tree .patch {
+  padding-left: 18px;
+}
+
+.tree .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+
+.detail {
+  color: var(--muted);
+  font-size: 10.5px;
+  flex: none;
+}
+
+.swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.filter {
+  margin-bottom: 4px;
+}
+
+.list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.list .item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.list .item:hover {
+  background: var(--hover-bg);
+}
+
+.list .item.on {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+
+.list .item.on .detail {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.list .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.info {
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.probe {
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.warnings {
+  margin-top: 6px;
+  color: var(--vscode-editorWarning-foreground, #d7ba7d);
+  font-size: 11px;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.viewport > canvas:first-child {
+  display: block;
+  position: absolute;
+  inset: 0;
+}
+
+.toolbar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 3px;
+  z-index: 2;
+}
+
+.toolbar button {
+  background: rgba(40, 44, 52, 0.75);
+  color: #e6e9ee;
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+.toolbar button:hover {
+  background: rgba(70, 78, 92, 0.9);
+}
+
+.toolbar .sep {
+  width: 6px;
+}
+
+.legend {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.busy,
+.hint,
+.error {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  border-radius: 4px;
+  padding: 6px 12px;
+  max-width: 80%;
+}
+
+.busy {
+  top: 10px;
+  background: rgba(30, 34, 40, 0.85);
+  color: #e6e9ee;
+}
+
+.hint {
+  top: 44px;
+  background: rgba(30, 34, 40, 0.75);
+  color: #dfe5ee;
+  font-size: 11.5px;
+}
+
+.error {
+  top: 30%;
+  background: var(--vscode-inputValidation-errorBackground, #5a1d1d);
+  border: 1px solid var(--vscode-inputValidation-errorBorder, #be1100);
+  color: var(--vscode-foreground, #fff);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  white-space: pre-wrap;
+}
+
+.timebar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--side-bg);
+}
+
+.timebar button {
+  min-width: 28px;
+  padding: 2px 6px;
+}

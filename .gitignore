@@ -1,0 +1,5 @@
+node_modules/
+out/
+*.vsix
+.testdata/
+.DS_Store

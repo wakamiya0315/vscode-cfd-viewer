@@ -1,0 +1,1228 @@
+// Webview entry: UI, state, and coloring. Data arrive from the extension host (see src/core/session.ts).
+
+import * as THREE from "three";
+import type { Association, FieldInfo, HostMessage, MeshPayload, PartPayload, StepInfo, ViewMessage, ViewerSettings } from "../src/shared/protocol";
+import { COLORMAP_NAMES, lut, PATCH_COLORS } from "./colormaps";
+import { buildCellFaces, buildSlice, buildSurface, componentNames, componentValue, type CellFaces, type SliceGeom, type SurfaceGeom } from "./geometry";
+import { View3D, type ViewDir } from "./view3d";
+
+declare function acquireVsCodeApi(): { postMessage(m: ViewMessage): void };
+const vscode = acquireVsCodeApi();
+const post = (m: ViewMessage) => vscode.postMessage(m);
+
+// ---------------------------------------------------------------------------------------------
+// DOM helpers
+
+type Attrs = Record<string, string | number | boolean | ((e: Event) => void)>;
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (typeof v === "function") el.addEventListener(k.replace(/^on/, ""), v as EventListener);
+    else if (typeof v === "boolean") {
+      if (v) el.setAttribute(k, "");
+    } else el.setAttribute(k, String(v));
+  }
+  for (const k of kids) el.append(k);
+  return el;
+}
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+function fmt(v: number): string {
+  if (!Number.isFinite(v)) return String(v);
+  if (v === 0) return "0";
+  const a = Math.abs(v);
+  if (a < 1e-3 || a >= 1e5) return v.toExponential(3).replace(/\.?0+e/, "e");
+  return Number(v.toPrecision(5)).toString();
+}
+
+// ---------------------------------------------------------------------------------------------
+// State
+
+interface LoadedField {
+  name: string;
+  components: number;
+  association: Association;
+  values: Float32Array;
+  patchValues: (Float32Array | null)[] | null;
+}
+
+interface PatchView {
+  name: string;
+  type: string;
+  index: number;
+  faces: Int32Array;
+  geom: SurfaceGeom;
+  surface: THREE.Mesh;
+  edges: THREE.LineSegments;
+  colors: Float32Array;
+}
+
+interface SliceView {
+  geom: SliceGeom;
+  surface: THREE.Mesh;
+  edges: THREE.LineSegments;
+  colors: Float32Array;
+}
+
+interface PartView {
+  name: string;
+  meshId: number;
+  mesh: MeshPayload;
+  fields: FieldInfo[];
+  surfaceOnly: boolean;
+  group: THREE.Group;
+  patches: PatchView[];
+  cellFaces: CellFaces | null;
+  slice: SliceView | null;
+  field: LoadedField | null;
+}
+
+const SOLID = "";
+
+const state = {
+  title: "",
+  source: "",
+  steps: [] as StepInfo[],
+  stepIndex: -1,
+  requestedStep: -1,
+  parts: [] as PartView[],
+  meshCache: new Map<number, MeshPayload>(),
+  fieldName: null as string | null,
+  component: -1,
+  colormap: "Turbo",
+  range: [0, 1] as [number, number],
+  autoRange: true,
+  logScale: false,
+  representation: "surface" as "surface" | "surfaceEdges" | "wireframe",
+  smooth: false,
+  slice: { on: false, axis: 2, pos: 0.5, clip: true },
+  hidden: new Set<string>(),
+  playing: false,
+  settings: { background: "theme", colormap: "Turbo" } as ViewerSettings,
+  firstStep: true,
+  warnings: [] as string[],
+  thinAxis: null as number | null,
+  pendingFields: 0,
+};
+
+// ---------------------------------------------------------------------------------------------
+// Layout
+
+document.getElementById("app")!.append(
+  h(
+    "div",
+    { class: "layout" },
+    h(
+      "aside",
+      { class: "sidebar" },
+      h("div", { class: "title" }, h("span", { class: "logo" }, "◈"), h("span", { id: "title" }, "CFD Viewer")),
+      h("div", { class: "source", id: "source" }),
+      section("Parts", h("div", { id: "tree", class: "tree" })),
+      section(
+        "Color by",
+        h("input", { id: "fieldFilter", class: "filter hidden", type: "search", placeholder: "Filter fields" }),
+        h("div", { id: "fieldList", class: "list" }),
+        h("div", { id: "componentRow", class: "row hidden" }, h("label", {}, "Component"), h("select", { id: "component" })),
+      ),
+      section(
+        "Color map",
+        h("select", { id: "colormap" }, ...COLORMAP_NAMES.map((n) => h("option", { value: n }, n))),
+        h(
+          "div",
+          { class: "row range" },
+          h("input", { id: "rmin", type: "text", title: "Minimum" }),
+          h("span", {}, "–"),
+          h("input", { id: "rmax", type: "text", title: "Maximum" }),
+        ),
+        h(
+          "div",
+          { class: "row" },
+          checkbox("autoRange", "Auto range", true),
+          h("button", { id: "rescale", class: "small", title: "Fit the range to the current data" }, "Rescale"),
+        ),
+        checkbox("logScale", "Log scale", false),
+      ),
+      section(
+        "Display",
+        h(
+          "select",
+          { id: "repr" },
+          h("option", { value: "surface" }, "Surface"),
+          h("option", { value: "surfaceEdges" }, "Surface with edges"),
+          h("option", { value: "wireframe" }, "Wireframe"),
+        ),
+        checkbox("smooth", "Smooth colors", false),
+        checkbox("lighting", "Lighting", true),
+        checkbox("parallel", "Parallel projection", false),
+      ),
+      section(
+        "Slice",
+        checkbox("sliceOn", "Show slice", false),
+        h(
+          "div",
+          { class: "row seg", id: "sliceAxis" },
+          ...["X", "Y", "Z"].map((a, i) => h("button", { "data-axis": i, class: i === 2 ? "on" : "" }, `Normal ${a}`)),
+        ),
+        h("div", { class: "row" }, h("input", { id: "slicePos", type: "range", min: 0, max: 1000, value: 500 }), h("span", { id: "slicePosLabel", class: "mono" })),
+        checkbox("sliceClip", "Clip surface at slice", true),
+      ),
+      section("Info", h("div", { id: "info", class: "info" }), h("div", { id: "probe", class: "info probe" }), h("div", { id: "warnings", class: "warnings" })),
+    ),
+    h(
+      "main",
+      { class: "main" },
+      h(
+        "div",
+        { class: "viewport", id: "viewport" },
+        h(
+          "div",
+          { class: "toolbar" },
+          ...(["iso", "+X", "-X", "+Y", "-Y", "+Z", "-Z"] as ViewDir[]).map((d) =>
+            h("button", { "data-view": d, title: d === "iso" ? "Reset view" : `Look from ${d}` }, d === "iso" ? "⟲ Reset" : d),
+          ),
+          h("span", { class: "sep" }),
+          h("button", { id: "shot", title: "Save the view as PNG" }, "PNG"),
+          h("button", { id: "reload", title: "Re-scan the files for new time steps" }, "⟳"),
+        ),
+        h("canvas", { id: "legend", class: "legend" }),
+        h("div", { id: "busy", class: "busy hidden" }),
+        h("div", { id: "hint", class: "hint hidden" }),
+        h("div", { id: "error", class: "error hidden" }),
+      ),
+      h(
+        "div",
+        { class: "timebar hidden", id: "timebar" },
+        h("button", { id: "tFirst", title: "First step" }, "⏮"),
+        h("button", { id: "tPrev", title: "Previous step" }, "◀"),
+        h("button", { id: "tPlay", title: "Play" }, "▶"),
+        h("button", { id: "tNext", title: "Next step" }, "▶|"),
+        h("button", { id: "tLast", title: "Last step" }, "⏭"),
+        h("input", { id: "tSlider", type: "range", min: 0, max: 0, value: 0 }),
+        h("span", { id: "tLabel", class: "mono" }),
+      ),
+    ),
+  ),
+);
+
+function section(title: string, ...kids: (Node | string)[]): HTMLElement {
+  return h("section", {}, h("h2", {}, title), ...kids);
+}
+
+function checkbox(id: string, label: string, checked: boolean): HTMLElement {
+  return h("label", { class: "check" }, h("input", { id, type: "checkbox", checked }), label);
+}
+
+const view = new View3D($("viewport"));
+view.onAfterRender = () => drawLegend();
+
+// Materials -----------------------------------------------------------------------------------
+
+const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
+const surfMat = new THREE.MeshPhongMaterial({
+  vertexColors: true,
+  flatShading: true,
+  side: THREE.DoubleSide,
+  shininess: 12,
+  specular: new THREE.Color(0x111111),
+  polygonOffset: true,
+  polygonOffsetFactor: 1,
+  polygonOffsetUnits: 1,
+});
+// Surface-only parts (e.g. catalyst surfaces) are drawn in front of coincident volume faces.
+const overlayMat = surfMat.clone();
+overlayMat.polygonOffsetFactor = -1;
+overlayMat.polygonOffsetUnits = -1;
+const sliceMat = surfMat.clone();
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.45 });
+const sliceEdgeMat = edgeMat.clone();
+
+function updateMaterials(): void {
+  const clip = state.slice.on && state.slice.clip ? [clipPlane] : [];
+  surfMat.clippingPlanes = clip;
+  overlayMat.clippingPlanes = clip;
+  edgeMat.clippingPlanes = clip;
+  const wire = state.representation === "wireframe";
+  const lightBg = backgroundIsLight();
+  const color = wire ? (lightBg ? 0x303030 : 0xd0d6e0) : 0x101010;
+  edgeMat.color.setHex(color);
+  edgeMat.opacity = wire ? 0.85 : 0.42;
+  sliceEdgeMat.color.setHex(0x101010);
+  for (const m of [surfMat, overlayMat, edgeMat]) m.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Messages from the host
+
+window.addEventListener("message", (e: MessageEvent<HostMessage>) => {
+  const m = e.data;
+  switch (m.type) {
+    case "init":
+      onInit(m.title, m.source, m.steps, m.initialStep, m.settings);
+      break;
+    case "steps":
+      state.steps = m.steps;
+      updateTimebar();
+      break;
+    case "step":
+      onStep(m.index, m.parts, m.warnings);
+      break;
+    case "field":
+      onField(m);
+      break;
+    case "busy":
+      setBusy(m.message);
+      break;
+    case "error":
+      showError(m.message);
+      state.pendingFields = 0;
+      break;
+    case "settings":
+      applySettings(m.settings);
+      break;
+    case "imageSaved":
+      break;
+  }
+});
+
+function onInit(title: string, source: string, steps: StepInfo[], initial: number, settings: ViewerSettings): void {
+  state.title = title;
+  state.source = source;
+  state.steps = steps;
+  state.colormap = settings.colormap;
+  ($("colormap") as HTMLSelectElement).value = settings.colormap;
+  applySettings(settings);
+  $("title").textContent = title;
+  $("source").textContent = source;
+  $("source").title = source;
+  updateTimebar();
+  requestStep(Math.max(0, Math.min(initial, steps.length - 1)));
+}
+
+function requestStep(index: number): void {
+  if (index < 0 || index >= state.steps.length) return;
+  state.requestedStep = index;
+  updateTimebar();
+  post({ type: "requestStep", index });
+}
+
+function onStep(index: number, payloads: PartPayload[], warnings: string[]): void {
+  if (index !== state.requestedStep) return;
+  hideError();
+  state.stepIndex = index;
+  state.warnings = warnings;
+  const old = new Map(state.parts.map((p) => [p.name, p]));
+  const next: PartView[] = [];
+  const fresh: PartView[] = [];
+  for (const p of payloads) {
+    const mesh = typeof p.mesh === "number" ? state.meshCache.get(p.mesh) : p.mesh;
+    if (!mesh) {
+      showError(`Internal error: mesh ${String(p.mesh)} is not available.`);
+      continue;
+    }
+    state.meshCache.set(mesh.id, mesh);
+    const prev = old.get(p.name);
+    if (prev && prev.meshId === mesh.id) {
+      prev.fields = p.fields;
+      prev.field = null;
+      old.delete(p.name);
+      next.push(prev);
+    } else {
+      const part = buildPart(p.name, mesh, p.fields, p.surfaceOnly);
+      next.push(part);
+      fresh.push(part);
+    }
+  }
+  for (const p of old.values()) disposePart(p);
+  state.parts = next;
+  // Forget meshes that are no longer used.
+  const used = new Set(next.map((p) => p.meshId));
+  for (const id of [...state.meshCache.keys()]) if (!used.has(id)) state.meshCache.delete(id);
+
+  updateBounds();
+  if (state.firstStep) {
+    state.firstStep = false;
+    view.view("iso", state.thinAxis);
+    chooseDefaultField();
+    if (state.thinAxis !== null) {
+      state.slice.axis = state.thinAxis;
+      syncSliceAxisButtons();
+    }
+  }
+  buildTree();
+  buildFieldList();
+  applyVisibility();
+  if (state.slice.on) rebuildSlices();
+  for (const p of fresh) recolorPart(p);
+  loadFieldForParts();
+  updateInfo();
+  updateTimebar();
+  view.requestRender();
+}
+
+function onField(m: Extract<HostMessage, { type: "field" }>): void {
+  state.pendingFields = Math.max(0, state.pendingFields - 1);
+  if (m.step !== state.stepIndex || m.name !== state.fieldName) return;
+  const part = state.parts[m.part];
+  if (!part) return;
+  part.field = { name: m.name, components: m.components, association: m.association, values: m.values, patchValues: m.patchValues };
+  if (state.autoRange) computeRange();
+  recolorPart(part);
+  if (state.autoRange) state.parts.forEach((p) => p !== part && recolorPart(p));
+  updateRangeInputs();
+  updateHint();
+  view.requestRender();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Parts
+
+function buildPart(name: string, mesh: MeshPayload, fields: FieldInfo[], surfaceOnly: boolean): PartView {
+  const group = new THREE.Group();
+  group.name = name;
+  const patches: PatchView[] = mesh.patches.map((p, index) => {
+    const geom = buildSurface(mesh, p.faces);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(geom.positions, 3));
+    const colors = new Float32Array(geom.positions.length);
+    g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    g.computeBoundingSphere();
+    const surface = new THREE.Mesh(g, surfaceOnly ? overlayMat : surfMat);
+    surface.userData = { part: name, patch: index };
+    const eg = new THREE.BufferGeometry();
+    eg.setAttribute("position", new THREE.BufferAttribute(geom.edges, 3));
+    const edges = new THREE.LineSegments(eg, edgeMat);
+    group.add(surface, edges);
+    return { name: p.name, type: p.type, index, faces: p.faces, geom, surface, edges, colors };
+  });
+  view.root.add(group);
+  return { name, meshId: mesh.id, mesh, fields, surfaceOnly, group, patches, cellFaces: null, slice: null, field: null };
+}
+
+function disposePart(p: PartView): void {
+  view.root.remove(p.group);
+  for (const pv of p.patches) {
+    pv.surface.geometry.dispose();
+    pv.edges.geometry.dispose();
+  }
+  disposeSlice(p);
+}
+
+function disposeSlice(p: PartView): void {
+  if (!p.slice) return;
+  p.group.remove(p.slice.surface, p.slice.edges);
+  p.slice.surface.geometry.dispose();
+  p.slice.edges.geometry.dispose();
+  p.slice = null;
+}
+
+const partKey = (p: PartView) => p.name;
+const patchKey = (p: PartView, pv: PatchView) => `${p.name}\u0000${pv.name}`;
+
+function applyVisibility(): void {
+  const wire = state.representation === "wireframe";
+  const edges = state.representation !== "surface";
+  for (const p of state.parts) {
+    p.group.visible = !state.hidden.has(partKey(p));
+    for (const pv of p.patches) {
+      const vis = !state.hidden.has(patchKey(p, pv));
+      pv.surface.visible = vis && !wire;
+      pv.edges.visible = vis && edges;
+    }
+    if (p.slice) {
+      p.slice.surface.visible = true;
+      p.slice.edges.visible = edges;
+    }
+  }
+  view.requestRender();
+}
+
+function updateBounds(): void {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const p of state.parts) {
+    const pts = p.mesh.points;
+    for (let i = 0; i < pts.length; i += 3)
+      for (let a = 0; a < 3; a++) {
+        const v = pts[i + a];
+        if (v < lo[a]) lo[a] = v;
+        if (v > hi[a]) hi[a] = v;
+      }
+  }
+  const box = new THREE.Box3();
+  if (Number.isFinite(lo[0])) box.set(new THREE.Vector3(lo[0], lo[1], lo[2]), new THREE.Vector3(hi[0], hi[1], hi[2]));
+  view.setBounds(box);
+  dataBox.copy(box);
+  // Thin axis: 2D cases (one cell thick) are looked at along it.
+  const size = box.getSize(new THREE.Vector3());
+  const dims = [size.x, size.y, size.z];
+  const max = Math.max(...dims);
+  const min = Math.min(...dims);
+  state.thinAxis = max > 0 && min < 0.05 * max ? dims.indexOf(min) : null;
+  updateSlicePlane();
+}
+
+const dataBox = new THREE.Box3();
+
+// ---------------------------------------------------------------------------------------------
+// Fields
+
+function allFields(): (FieldInfo & { count: number })[] {
+  const map = new Map<string, FieldInfo & { count: number }>();
+  for (const p of state.parts)
+    for (const f of p.fields) {
+      const e = map.get(f.name);
+      if (e) e.count++;
+      else map.set(f.name, { ...f, count: 1 });
+    }
+  return [...map.values()];
+}
+
+function chooseDefaultField(): void {
+  const fields = allFields();
+  const prefer = ["U", "T", "p", "p_rgh"];
+  const pick = prefer.find((n) => fields.some((f) => f.name === n)) ?? fields[0]?.name ?? SOLID;
+  selectField(pick, false);
+}
+
+function selectField(name: string, load = true): void {
+  state.fieldName = name;
+  state.component = -1;
+  for (const p of state.parts) p.field = null;
+  buildFieldList();
+  updateComponentRow();
+  if (load) loadFieldForParts();
+  if (name === SOLID) recolorAll();
+}
+
+function loadFieldForParts(): void {
+  const name = state.fieldName;
+  if (name === SOLID || name === null) {
+    recolorAll();
+    updateHint();
+    return;
+  }
+  let any = false;
+  state.parts.forEach((p, i) => {
+    if (p.fields.some((f) => f.name === name)) {
+      any = true;
+      state.pendingFields++;
+      post({ type: "requestField", step: state.stepIndex, part: i, name });
+    } else {
+      p.field = null;
+      recolorPart(p);
+    }
+  });
+  if (!any) {
+    // The field does not exist in this step: fall back to solid colors.
+    selectField(SOLID, false);
+  }
+}
+
+function currentFieldInfo(): (FieldInfo & { count: number }) | undefined {
+  return allFields().find((f) => f.name === state.fieldName);
+}
+
+function buildFieldList(): void {
+  const list = $("fieldList");
+  list.replaceChildren();
+  const fields = allFields();
+  const filter = ($("fieldFilter") as HTMLInputElement).value.trim().toLowerCase();
+  $("fieldFilter").classList.toggle("hidden", fields.length <= 8);
+  const item = (name: string, label: string, detail: string) =>
+    h(
+      "div",
+      {
+        class: `item${state.fieldName === name ? " on" : ""}`,
+        title: detail,
+        onclick: () => selectField(name),
+      },
+      h("span", { class: "name" }, label),
+      h("span", { class: "detail" }, detail),
+    );
+  list.append(item(SOLID, "Solid color", "by patch"));
+  for (const f of fields) {
+    if (filter && !f.name.toLowerCase().includes(filter)) continue;
+    const kind = f.components === 1 ? "" : f.components === 3 ? "vector" : `${f.components} comp.`;
+    const unit = f.unit === undefined ? "" : `[${f.unit || "-"}]`;
+    const where = f.association === "point" ? "point" : "";
+    list.append(item(f.name, f.name, [kind, where, unit].filter(Boolean).join(" ")));
+  }
+}
+
+function updateComponentRow(): void {
+  const f = currentFieldInfo();
+  const row = $("componentRow");
+  const sel = $("component") as HTMLSelectElement;
+  if (!f || f.components === 1) {
+    row.classList.add("hidden");
+    return;
+  }
+  row.classList.remove("hidden");
+  sel.replaceChildren(h("option", { value: -1 }, "Magnitude"), ...componentNames(f.components).map((n, i) => h("option", { value: i }, n)));
+  sel.value = String(state.component);
+}
+
+function computeRange(): void {
+  let min = Infinity;
+  let max = -Infinity;
+  const comp = state.component;
+  for (const p of state.parts) {
+    const f = p.field;
+    if (!f) continue;
+    const n = f.values.length / f.components;
+    for (let i = 0; i < n; i++) {
+      const v = componentValue(f.values, i, f.components, comp);
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    if (f.patchValues)
+      for (const pv of f.patchValues) {
+        if (!pv) continue;
+        const m = pv.length / f.components;
+        for (let i = 0; i < m; i++) {
+          const v = componentValue(pv, i, f.components, comp);
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+      }
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+  state.range = [min, max];
+}
+
+function effectiveRange(): [number, number, boolean] {
+  let [a, b] = state.range;
+  let log = state.logScale;
+  if (log) {
+    if (b <= 0) log = false;
+    else {
+      if (a <= 0) a = b * 1e-6;
+      return [Math.log10(a), Math.log10(b), true];
+    }
+  }
+  if (a === b) {
+    const d = Math.abs(a) * 1e-6 || 1e-12;
+    a -= d;
+    b += d;
+  }
+  return [a, b, log];
+}
+
+function makeMapper(): (v: number, out: Float32Array, o: number) => void {
+  const table = lut(state.colormap);
+  const [a, b, log] = effectiveRange();
+  const inv = 1 / (b - a);
+  return (v, out, o) => {
+    if (!Number.isFinite(v)) {
+      out[o] = out[o + 1] = out[o + 2] = 0.5;
+      return;
+    }
+    let t = ((log ? Math.log10(v > 0 ? v : 1e-300) : v) - a) * inv;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const k = Math.round(t * 255) * 3;
+    out[o] = table[k];
+    out[o + 1] = table[k + 1];
+    out[o + 2] = table[k + 2];
+  };
+}
+
+function recolorAll(): void {
+  for (const p of state.parts) recolorPart(p);
+  view.requestRender();
+}
+
+function recolorPart(p: PartView): void {
+  const map = makeMapper();
+  const solid = state.fieldName === SOLID || state.fieldName === null;
+  const f = p.field;
+  const comp = state.component;
+  for (const pv of p.patches) {
+    const colors = pv.colors;
+    const nTri = pv.geom.triFace.length;
+    if (solid || !f) {
+      const c = solid ? PATCH_COLORS[(state.parts.indexOf(p) * 3 + pv.index) % PATCH_COLORS.length] : [0.62, 0.62, 0.62];
+      for (let i = 0; i < colors.length; i += 3) colors.set(c, i);
+    } else if (f.association === "point") {
+      const vp = pv.geom.vertPoint;
+      for (let k = 0; k < vp.length; k++) map(componentValue(f.values, vp[k], f.components, comp), colors, k * 3);
+    } else {
+      const pvals = f.patchValues?.[pv.index] ?? null;
+      const owner = p.mesh.owner;
+      const faceValue = (i: number) =>
+        pvals ? componentValue(pvals, i, f.components, comp) : componentValue(f.values, owner[pv.faces[i]], f.components, comp);
+      if (state.smooth) {
+        // Average the face values of this patch at its points.
+        const vp = pv.geom.vertPoint;
+        const sum = new Map<number, number>();
+        const cnt = new Map<number, number>();
+        const fo = p.mesh.faceOffsets;
+        const fv = p.mesh.faceVerts;
+        for (let i = 0; i < pv.faces.length; i++) {
+          const v = faceValue(i);
+          const fidx = pv.faces[i];
+          for (let k = fo[fidx]; k < fo[fidx + 1]; k++) {
+            const pt = fv[k];
+            sum.set(pt, (sum.get(pt) ?? 0) + v);
+            cnt.set(pt, (cnt.get(pt) ?? 0) + 1);
+          }
+        }
+        for (let k = 0; k < vp.length; k++) map(sum.get(vp[k])! / cnt.get(vp[k])!, colors, k * 3);
+      } else {
+        const tf = pv.geom.triFace;
+        const tmp = new Float32Array(3);
+        let lastFace = -1;
+        for (let t = 0; t < nTri; t++) {
+          if (tf[t] !== lastFace) {
+            lastFace = tf[t];
+            map(faceValue(lastFace), tmp, 0);
+          }
+          colors.set(tmp, t * 9);
+          colors.set(tmp, t * 9 + 3);
+          colors.set(tmp, t * 9 + 6);
+        }
+      }
+    }
+    (pv.surface.geometry.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+  }
+  if (p.slice) colorSlice(p, map);
+}
+
+function colorSlice(p: PartView, map: (v: number, out: Float32Array, o: number) => void): void {
+  const s = p.slice!;
+  const f = p.field;
+  const colors = s.colors;
+  const solid = state.fieldName === SOLID || state.fieldName === null;
+  if (solid || !f) {
+    const c = solid ? [0.85, 0.85, 0.85] : [0.62, 0.62, 0.62];
+    for (let i = 0; i < colors.length; i += 3) colors.set(c, i);
+  } else if (f.association === "point") {
+    const { vA, vB, vT } = s.geom;
+    for (let k = 0; k < vA.length; k++) {
+      const a = componentValue(f.values, vA[k], f.components, state.component);
+      const b = componentValue(f.values, vB[k], f.components, state.component);
+      map(a + vT[k] * (b - a), colors, k * 3);
+    }
+  } else {
+    const tc = s.geom.triCell;
+    const tmp = new Float32Array(3);
+    for (let t = 0; t < tc.length; t++) {
+      map(componentValue(f.values, tc[t], f.components, state.component), tmp, 0);
+      colors.set(tmp, t * 9);
+      colors.set(tmp, t * 9 + 3);
+      colors.set(tmp, t * 9 + 6);
+    }
+  }
+  (s.surface.geometry.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+}
+
+/** Explains fields that only vary on patches (e.g. surface coverages stored on catalytic walls). */
+function updateHint(): void {
+  const hint = $("hint");
+  let text = "";
+  const f0 = state.parts.find((p) => p.field)?.field;
+  if (f0 && f0.association === "cell" && f0.patchValues) {
+    const p = state.parts.find((x) => x.field === f0)!;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < f0.values.length; i++) {
+      if (f0.values[i] < lo) lo = f0.values[i];
+      if (f0.values[i] > hi) hi = f0.values[i];
+    }
+    const varying = p.patches.filter((pv) => {
+      const v = f0.patchValues![pv.index];
+      if (!v) return false;
+      for (let i = 1; i < v.length; i++) if (v[i] !== v[0]) return true;
+      return v.length > 0 && v[0] !== lo;
+    });
+    if (lo === hi && varying.length) {
+      text = `${f0.name} is uniform inside the domain and varies on: ${varying.map((v) => v.name).join(", ")}. Rotate the view or hide other patches to see it.`;
+    }
+  }
+  hint.textContent = text;
+  hint.classList.toggle("hidden", !text);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Slice
+
+function sliceOffset(): number {
+  const axis = state.slice.axis;
+  const lo = dataBox.min.getComponent(axis);
+  const hi = dataBox.max.getComponent(axis);
+  return lo + state.slice.pos * (hi - lo);
+}
+
+function updateSlicePlane(): void {
+  const axis = state.slice.axis;
+  const d = sliceOffset();
+  const n = new THREE.Vector3().setComponent(axis, 1);
+  clipPlane.normal.copy(n).negate();
+  clipPlane.constant = d;
+  const origin = state.parts[0]?.mesh.origin ?? [0, 0, 0];
+  $("slicePosLabel").textContent = `${"XYZ"[axis]} = ${fmt(d + origin[axis])}`;
+}
+
+function rebuildSlices(): void {
+  const axis = state.slice.axis;
+  const n: [number, number, number] = [0, 0, 0];
+  n[axis] = 1;
+  const d = sliceOffset();
+  const map = makeMapper();
+  for (const p of state.parts) {
+    disposeSlice(p);
+    if (!state.slice.on || p.surfaceOnly || p.mesh.nVolumeCells === 0) continue;
+    if (!p.cellFaces) p.cellFaces = buildCellFaces(p.mesh);
+    const geom = buildSlice(p.mesh, p.cellFaces, n, d);
+    if (geom.triCell.length === 0) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(geom.positions, 3));
+    const colors = new Float32Array(geom.positions.length);
+    g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    const surface = new THREE.Mesh(g, sliceMat);
+    surface.userData = { part: p.name, slice: true };
+    const eg = new THREE.BufferGeometry();
+    eg.setAttribute("position", new THREE.BufferAttribute(geom.edges, 3));
+    const edges = new THREE.LineSegments(eg, sliceEdgeMat);
+    p.group.add(surface, edges);
+    p.slice = { geom, surface, edges, colors };
+    colorSlice(p, map);
+  }
+  applyVisibility();
+}
+
+let sliceTimer = 0;
+function scheduleSlice(): void {
+  cancelAnimationFrame(sliceTimer);
+  sliceTimer = requestAnimationFrame(() => {
+    rebuildSlices();
+    view.requestRender();
+  });
+}
+
+function syncSliceAxisButtons(): void {
+  document.querySelectorAll<HTMLButtonElement>("#sliceAxis button").forEach((b) => b.classList.toggle("on", Number(b.dataset.axis) === state.slice.axis));
+  updateSlicePlane();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tree, info, time bar
+
+function buildTree(): void {
+  const tree = $("tree");
+  tree.replaceChildren();
+  for (const p of state.parts) {
+    const partBox = h("input", { type: "checkbox", checked: !state.hidden.has(partKey(p)) });
+    partBox.addEventListener("change", () => {
+      toggle(partKey(p), (partBox as HTMLInputElement).checked);
+    });
+    const cells = p.mesh.nVolumeCells ? `${p.mesh.nVolumeCells.toLocaleString()} cells` : `${p.mesh.nCells.toLocaleString()} faces`;
+    tree.append(h("label", { class: "part" }, partBox, h("span", { class: "name" }, p.name), h("span", { class: "detail" }, cells)));
+    for (const pv of p.patches) {
+      const box = h("input", { type: "checkbox", checked: !state.hidden.has(patchKey(p, pv)) });
+      box.addEventListener("change", () => toggle(patchKey(p, pv), (box as HTMLInputElement).checked));
+      const swatch = PATCH_COLORS[(state.parts.indexOf(p) * 3 + pv.index) % PATCH_COLORS.length];
+      const row = h(
+        "label",
+        { class: "patch", title: `${pv.name} (${pv.type}, ${pv.faces.length} faces). Double-click to show only this patch.` },
+        box,
+        h("span", { class: "swatch", style: `background: rgb(${swatch.map((c) => Math.round(c * 255)).join(",")})` }),
+        h("span", { class: "name" }, pv.name),
+        h("span", { class: "detail" }, pv.faces.length ? pv.type : "empty"),
+      );
+      row.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        for (const q of state.parts) for (const qv of q.patches) state.hidden.add(patchKey(q, qv));
+        state.hidden.delete(patchKey(p, pv));
+        state.hidden.delete(partKey(p));
+        buildTree();
+        applyVisibility();
+      });
+      tree.append(row);
+    }
+  }
+  tree.append(
+    h(
+      "div",
+      { class: "row small-links" },
+      h("button", { class: "link", onclick: () => { state.hidden.clear(); buildTree(); applyVisibility(); } }, "Show all"),
+    ),
+  );
+}
+
+function toggle(key: string, visible: boolean): void {
+  if (visible) state.hidden.delete(key);
+  else state.hidden.add(key);
+  applyVisibility();
+}
+
+function updateInfo(): void {
+  const info = $("info");
+  const lines: string[] = [];
+  const step = state.steps[state.stepIndex];
+  if (step && step.time !== null) lines.push(`Time: ${step.label}`);
+  for (const p of state.parts) {
+    const m = p.mesh;
+    const parts = [`${m.nVolumeCells.toLocaleString()} cells`, `${(m.faceOffsets.length - 1).toLocaleString()} faces`, `${(m.points.length / 3).toLocaleString()} points`];
+    if (!m.nVolumeCells) parts[0] = `${m.nCells.toLocaleString()} surface cells`;
+    lines.push(`<b>${escapeHtml(p.name)}</b>: ${parts.join(", ")}`);
+  }
+  if (!dataBox.isEmpty()) {
+    const o = state.parts[0]?.mesh.origin ?? [0, 0, 0];
+    const r = (a: number) => `${fmt(dataBox.min.getComponent(a) + o[a])} … ${fmt(dataBox.max.getComponent(a) + o[a])}`;
+    lines.push(`Bounds: x ${r(0)}<br>&nbsp;&nbsp;y ${r(1)}<br>&nbsp;&nbsp;z ${r(2)}`);
+  }
+  info.innerHTML = lines.join("<br>");
+  const w = $("warnings");
+  w.replaceChildren(...state.warnings.slice(0, 20).map((x) => h("div", {}, `⚠ ${x}`)));
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+}
+
+function updateTimebar(): void {
+  const bar = $("timebar");
+  const n = state.steps.length;
+  bar.classList.toggle("hidden", n <= 1);
+  const slider = $("tSlider") as HTMLInputElement;
+  slider.max = String(Math.max(0, n - 1));
+  const idx = state.requestedStep >= 0 ? state.requestedStep : 0;
+  slider.value = String(idx);
+  const s = state.steps[idx];
+  $("tLabel").textContent = s ? `${s.time !== null ? `t = ${s.label}` : s.label}  (${idx + 1}/${n})` : "";
+  $("tPlay").textContent = state.playing ? "⏸" : "▶";
+}
+
+let playTimer = 0;
+function setPlaying(on: boolean): void {
+  state.playing = on;
+  clearInterval(playTimer);
+  if (on) {
+    playTimer = window.setInterval(() => {
+      if (state.requestedStep !== state.stepIndex || state.pendingFields > 0) return;
+      if (state.stepIndex >= state.steps.length - 1) setPlaying(false);
+      else requestStep(state.stepIndex + 1);
+    }, 350);
+  }
+  updateTimebar();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Overlays, legend, settings
+
+function setBusy(message: string | null): void {
+  const b = $("busy");
+  b.textContent = message ?? "";
+  b.classList.toggle("hidden", !message);
+}
+
+function showError(message: string): void {
+  const e = $("error");
+  e.replaceChildren(h("b", {}, "Could not show the data"), h("div", {}, message), h("button", { class: "small", onclick: hideError }, "Dismiss"));
+  e.classList.remove("hidden");
+  setBusy(null);
+}
+
+function hideError(): void {
+  $("error").classList.add("hidden");
+}
+
+function backgroundSpec(): { css: string; top: string; bottom: string } {
+  const bg = state.settings.background;
+  if (bg === "dark") return { css: "linear-gradient(#2b3240, #161a21)", top: "#2b3240", bottom: "#161a21" };
+  if (bg === "light") return { css: "linear-gradient(#fbfcfd, #d5dbe4)", top: "#fbfcfd", bottom: "#d5dbe4" };
+  if (bg === "white") return { css: "#ffffff", top: "#ffffff", bottom: "#ffffff" };
+  if (bg === "black") return { css: "#000000", top: "#000000", bottom: "#000000" };
+  const c = getComputedStyle(document.body).getPropertyValue("--vscode-editor-background").trim() || "#1e1e1e";
+  return { css: c, top: c, bottom: c };
+}
+
+function backgroundIsLight(): boolean {
+  const c = new THREE.Color();
+  try {
+    c.setStyle(backgroundSpec().bottom);
+  } catch {
+    return false;
+  }
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.5;
+}
+
+function applySettings(s: ViewerSettings): void {
+  state.settings = s;
+  $("viewport").style.background = backgroundSpec().css;
+  $("viewport").classList.toggle("light-bg", backgroundIsLight());
+  updateMaterials();
+  view.requestRender();
+}
+
+function legendTitle(): string {
+  const f = currentFieldInfo();
+  if (!f) return "";
+  let t = f.name;
+  if (f.components > 1) t += state.component < 0 ? " (magnitude)" : ` (${componentNames(f.components)[state.component]})`;
+  if (f.unit) t += ` [${f.unit}]`;
+  return t;
+}
+
+/** Draws the color legend into ctx (also used for screenshots). */
+function paintLegend(ctx: CanvasRenderingContext2D, width: number, height: number, scale: number): void {
+  const solid = state.fieldName === SOLID || state.fieldName === null;
+  const light = backgroundIsLight();
+  const fg = light ? "#1d1f23" : "#e8ebf0";
+  ctx.font = `${12 * scale}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.fillStyle = fg;
+  if (solid) return;
+  const barW = Math.min(420 * scale, width * 0.6);
+  const barH = 12 * scale;
+  const x0 = (width - barW) / 2;
+  const y0 = height - 40 * scale;
+  const table = lut(state.colormap);
+  for (let i = 0; i < barW; i++) {
+    const k = Math.round((i / (barW - 1)) * 255) * 3;
+    ctx.fillStyle = `rgb(${Math.round(table[k] * 255)},${Math.round(table[k + 1] * 255)},${Math.round(table[k + 2] * 255)})`;
+    ctx.fillRect(x0 + i, y0, 1.5, barH);
+  }
+  ctx.strokeStyle = light ? "rgba(0,0,0,0.35)" : "rgba(255,255,255,0.35)";
+  ctx.lineWidth = scale;
+  ctx.strokeRect(x0, y0, barW, barH);
+  ctx.fillStyle = fg;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.fillText(legendTitle(), width / 2, y0 - 5 * scale);
+  ctx.textBaseline = "top";
+  const [a, b, log] = effectiveRange();
+  for (let i = 0; i <= 4; i++) {
+    const t = i / 4;
+    const v = log ? Math.pow(10, a + t * (b - a)) : a + t * (b - a);
+    ctx.textAlign = i === 0 ? "left" : i === 4 ? "right" : "center";
+    ctx.fillText(fmt(i === 0 && !log ? state.range[0] : i === 4 && !log ? state.range[1] : v), x0 + t * barW, y0 + barH + 4 * scale);
+  }
+}
+
+function drawLegend(): void {
+  const c = $("legend") as HTMLCanvasElement;
+  const vp = $("viewport");
+  const dpr = window.devicePixelRatio || 1;
+  const w = vp.clientWidth;
+  const hgt = 70;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hgt * dpr)) {
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(hgt * dpr);
+    c.style.width = `${w}px`;
+    c.style.height = `${hgt}px`;
+  }
+  const ctx = c.getContext("2d")!;
+  ctx.clearRect(0, 0, c.width, c.height);
+  paintLegend(ctx, c.width, c.height, dpr);
+}
+
+function updateRangeInputs(): void {
+  ($("rmin") as HTMLInputElement).value = fmt(state.range[0]);
+  ($("rmax") as HTMLInputElement).value = fmt(state.range[1]);
+  drawLegend();
+}
+
+function saveImage(): void {
+  const gl = view.snapshot();
+  const out = document.createElement("canvas");
+  out.width = gl.width;
+  out.height = gl.height;
+  const ctx = out.getContext("2d")!;
+  const bg = backgroundSpec();
+  const grad = ctx.createLinearGradient(0, 0, 0, out.height);
+  grad.addColorStop(0, bg.top);
+  grad.addColorStop(1, bg.bottom);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(gl, 0, 0);
+  const dpr = gl.width / Math.max(1, $("viewport").clientWidth);
+  ctx.save();
+  ctx.translate(0, out.height - 70 * dpr);
+  paintLegend(ctx, out.width, 70 * dpr, dpr);
+  ctx.restore();
+  const step = state.steps[state.stepIndex];
+  const base = `${state.title}${state.fieldName ? `_${state.fieldName}` : ""}${step && step.time !== null ? `_t${step.label}` : ""}`;
+  post({ type: "saveImage", dataUrl: out.toDataURL("image/png"), suggestedName: `${base.replace(/[^\w.\-()]+/g, "_")}.png` });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Picking
+
+let downAt: [number, number] | null = null;
+const canvas = view.renderer.domElement;
+canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
+canvas.addEventListener("pointerup", (e) => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) return;
+  downAt = null;
+  probe(e.clientX, e.clientY);
+});
+
+function probe(x: number, y: number): void {
+  const objects: THREE.Object3D[] = [];
+  for (const p of state.parts) {
+    if (!p.group.visible) continue;
+    for (const pv of p.patches) if (pv.surface.visible) objects.push(pv.surface);
+    if (p.slice) objects.push(p.slice.surface);
+  }
+  const clipping = state.slice.on && state.slice.clip;
+  const hits = view.pick(x, y, objects).filter((h) => !clipping || h.object.userData.slice || clipPlane.distanceToPoint(h.point) >= -1e-9);
+  const out = $("probe");
+  if (!hits.length) {
+    out.innerHTML = "";
+    return;
+  }
+  const hit = hits[0];
+  const part = state.parts.find((p) => p.name === hit.object.userData.part)!;
+  const tri = hit.faceIndex ?? 0;
+  const o = part.mesh.origin;
+  const pos = [hit.point.x + o[0], hit.point.y + o[1], hit.point.z + o[2]];
+  const lines = [`<b>Probe</b> ${escapeHtml(part.name)}`, `at (${pos.map(fmt).join(", ")})`];
+  const f = part.field;
+  if (hit.object.userData.slice) {
+    const cell = part.slice!.geom.triCell[tri];
+    lines.push(`slice, cell ${cell}`);
+    if (f && f.association === "cell") lines.push(`${escapeHtml(f.name)} = ${valueText(f, f.values, cell)}`);
+  } else {
+    const pv = part.patches[hit.object.userData.patch as number];
+    const local = pv.geom.triFace[tri];
+    const face = pv.faces[local];
+    const cell = part.mesh.owner[face];
+    lines.push(`patch ${escapeHtml(pv.name)}, face ${face}, cell ${cell}`);
+    if (f && f.association === "cell") {
+      const pvals = f.patchValues?.[pv.index];
+      lines.push(`${escapeHtml(f.name)} = ${pvals ? valueText(f, pvals, local) + " (patch value)" : valueText(f, f.values, cell)}`);
+    } else if (f) {
+      const vp = pv.geom.vertPoint;
+      let best = vp[tri * 3];
+      let bd = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const id = vp[tri * 3 + k];
+        const P = part.mesh.points;
+        const d = Math.hypot(P[id * 3] - hit.point.x, P[id * 3 + 1] - hit.point.y, P[id * 3 + 2] - hit.point.z);
+        if (d < bd) {
+          bd = d;
+          best = id;
+        }
+      }
+      lines.push(`${escapeHtml(f.name)} = ${valueText(f, f.values, best)} (point ${best})`);
+    }
+  }
+  out.innerHTML = lines.join("<br>");
+}
+
+function valueText(f: LoadedField, values: Float32Array, i: number): string {
+  if (f.components === 1) return fmt(values[i]);
+  const comps = Array.from(values.subarray(i * f.components, (i + 1) * f.components)).map(fmt);
+  return `(${comps.join(", ")}) |${fmt(componentValue(values, i, f.components, -1))}|`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Controls
+
+function onInput(id: string, ev: string, fn: (el: HTMLInputElement & HTMLSelectElement) => void): void {
+  const el = $(id) as HTMLInputElement & HTMLSelectElement;
+  el.addEventListener(ev, () => fn(el));
+}
+
+onInput("fieldFilter", "input", () => buildFieldList());
+onInput("component", "change", (el) => {
+  state.component = Number(el.value);
+  if (state.autoRange) computeRange();
+  updateRangeInputs();
+  recolorAll();
+});
+onInput("colormap", "change", (el) => {
+  state.colormap = el.value;
+  recolorAll();
+  drawLegend();
+});
+const rangeChanged = () => {
+  const a = Number(($("rmin") as HTMLInputElement).value);
+  const b = Number(($("rmax") as HTMLInputElement).value);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return;
+  state.range = [Math.min(a, b), Math.max(a, b)];
+  state.autoRange = false;
+  ($("autoRange") as HTMLInputElement).checked = false;
+  recolorAll();
+  drawLegend();
+};
+onInput("rmin", "change", rangeChanged);
+onInput("rmax", "change", rangeChanged);
+onInput("autoRange", "change", (el) => {
+  state.autoRange = el.checked;
+  if (el.checked) {
+    computeRange();
+    updateRangeInputs();
+    recolorAll();
+  }
+});
+$("rescale").addEventListener("click", () => {
+  computeRange();
+  updateRangeInputs();
+  recolorAll();
+});
+onInput("logScale", "change", (el) => {
+  state.logScale = el.checked;
+  recolorAll();
+  drawLegend();
+});
+onInput("repr", "change", (el) => {
+  state.representation = el.value as typeof state.representation;
+  updateMaterials();
+  applyVisibility();
+});
+onInput("smooth", "change", (el) => {
+  state.smooth = el.checked;
+  recolorAll();
+});
+onInput("lighting", "change", (el) => view.setLighting(el.checked));
+onInput("parallel", "change", (el) => view.setParallel(el.checked));
+onInput("sliceOn", "change", (el) => {
+  state.slice.on = el.checked;
+  updateMaterials();
+  rebuildSlices();
+  view.requestRender();
+});
+onInput("sliceClip", "change", (el) => {
+  state.slice.clip = el.checked;
+  updateMaterials();
+  view.requestRender();
+});
+onInput("slicePos", "input", (el) => {
+  state.slice.pos = Number(el.value) / 1000;
+  updateSlicePlane();
+  if (state.slice.on) scheduleSlice();
+});
+document.querySelectorAll<HTMLButtonElement>("#sliceAxis button").forEach((b) =>
+  b.addEventListener("click", () => {
+    state.slice.axis = Number(b.dataset.axis);
+    syncSliceAxisButtons();
+    if (state.slice.on) scheduleSlice();
+  }),
+);
+document.querySelectorAll<HTMLButtonElement>(".toolbar button[data-view]").forEach((b) =>
+  b.addEventListener("click", () => view.view(b.dataset.view as ViewDir, state.thinAxis)),
+);
+$("shot").addEventListener("click", saveImage);
+$("reload").addEventListener("click", () => post({ type: "reload" }));
+$("tFirst").addEventListener("click", () => requestStep(0));
+$("tPrev").addEventListener("click", () => requestStep(state.requestedStep - 1));
+$("tNext").addEventListener("click", () => requestStep(state.requestedStep + 1));
+$("tLast").addEventListener("click", () => requestStep(state.steps.length - 1));
+$("tPlay").addEventListener("click", () => setPlaying(!state.playing));
+let sliderTimer = 0;
+onInput("tSlider", "input", (el) => {
+  clearTimeout(sliderTimer);
+  const idx = Number(el.value);
+  sliderTimer = window.setTimeout(() => requestStep(idx), 120);
+});
+window.addEventListener("keydown", (e) => {
+  if ((e.target as HTMLElement).tagName === "INPUT" || (e.target as HTMLElement).tagName === "SELECT") return;
+  if (e.key === "ArrowRight") requestStep(state.requestedStep + 1);
+  else if (e.key === "ArrowLeft") requestStep(state.requestedStep - 1);
+  else if (e.key === "r") view.view("iso", state.thinAxis);
+});
+
+// Expose a small hook for automated checks in the browser preview.
+(window as unknown as { cfdViewer: unknown }).cfdViewer = { state, view, selectField, requestStep };
+
+post({ type: "ready" });

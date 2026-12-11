@@ -1,0 +1,166 @@
+import * as vscode from "vscode";
+import { existsSync, statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { openDataset } from "./core/datasets";
+import { ViewerSession } from "./core/session";
+import type { HostMessage, ViewMessage, ViewerSettings } from "./shared/protocol";
+
+const VIEW_TYPE = "cfdViewer.viewer";
+let output: vscode.OutputChannel;
+
+export function activate(context: vscode.ExtensionContext): void {
+  output = vscode.window.createOutputChannel("CFD Viewer");
+  context.subscriptions.push(output);
+
+  context.subscriptions.push(
+    vscode.window.registerCustomEditorProvider(VIEW_TYPE, new CfdEditorProvider(context), {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: true,
+    }),
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("cfdViewer.open", async (uri?: vscode.Uri) => {
+      const target = uri ?? vscode.window.activeTextEditor?.document.uri;
+      if (!target) return vscode.commands.executeCommand("cfdViewer.openDialog");
+      await openTarget(context, target);
+    }),
+    vscode.commands.registerCommand("cfdViewer.openDialog", async () => {
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFiles: true,
+        canSelectFolders: true,
+        canSelectMany: false,
+        openLabel: "Open in CFD Viewer",
+        filters: {
+          "CFD data": ["vtu", "vtp", "vts", "vtr", "vti", "vtm", "pvd", "vtk", "series", "foam", "OpenFOAM"],
+          "All files": ["*"],
+        },
+      });
+      if (picked?.[0]) await openTarget(context, picked[0]);
+    }),
+  );
+}
+
+export function deactivate(): void {}
+
+/** Files with a CFD Viewer editor open through the custom editor; folders and other files get a panel. */
+async function openTarget(context: vscode.ExtensionContext, uri: vscode.Uri): Promise<void> {
+  const path = uri.fsPath;
+  const isDir = existsSync(path) && statSync(path).isDirectory();
+  if (!isDir && /\.(vtu|vtp|vts|vtr|vti|vtm|pvd|vtk|series|foam|openfoam)$/i.test(path)) {
+    await vscode.commands.executeCommand("vscode.openWith", uri, VIEW_TYPE);
+    return;
+  }
+  const title = isDir ? basename(path) : basename(dirname(path));
+  const panel = vscode.window.createWebviewPanel(VIEW_TYPE, title, vscode.ViewColumn.Active, {
+    enableScripts: true,
+    retainContextWhenHidden: true,
+    localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, "out"), vscode.Uri.joinPath(context.extensionUri, "media")],
+  });
+  await attachViewer(context, panel, path);
+}
+
+class CfdEditorProvider implements vscode.CustomReadonlyEditorProvider {
+  constructor(private readonly context: vscode.ExtensionContext) {}
+
+  openCustomDocument(uri: vscode.Uri): vscode.CustomDocument {
+    return { uri, dispose: () => {} };
+  }
+
+  async resolveCustomEditor(document: vscode.CustomDocument, panel: vscode.WebviewPanel): Promise<void> {
+    panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "out"), vscode.Uri.joinPath(this.context.extensionUri, "media")],
+    };
+    await attachViewer(this.context, panel, document.uri.fsPath);
+  }
+}
+
+function readSettings(): ViewerSettings {
+  const c = vscode.workspace.getConfiguration("cfdViewer");
+  return { background: c.get("background", "theme"), colormap: c.get("colormap", "Turbo") };
+}
+
+async function attachViewer(context: vscode.ExtensionContext, panel: vscode.WebviewPanel, path: string): Promise<void> {
+  panel.iconPath = vscode.Uri.joinPath(context.extensionUri, "media", "icon.png");
+  panel.webview.html = webviewHtml(context, panel.webview);
+  const post = (m: HostMessage) => void panel.webview.postMessage(m);
+  const disposables: vscode.Disposable[] = [];
+  panel.onDidDispose(() => disposables.forEach((d) => d.dispose()));
+
+  let session: ViewerSession | null = null;
+  const pending: ViewMessage[] = [];
+  disposables.push(
+    panel.webview.onDidReceiveMessage((m: ViewMessage) => {
+      if (session) void session.handle(m);
+      else pending.push(m);
+    }),
+  );
+
+  try {
+    const config = vscode.workspace.getConfiguration("cfdViewer");
+    const dataset = await openDataset(path, { loadCompanionFiles: config.get("loadCompanionFiles", true) });
+    panel.title = dataset.title;
+    session = new ViewerSession(dataset, {
+      post,
+      settings: readSettings,
+      log: (s) => output.appendLine(`[${dataset.title}] ${s}`),
+      saveImage: async (dataUrl, suggestedName) => {
+        const target = await vscode.window.showSaveDialog({
+          defaultUri: vscode.Uri.file(join(dataset.watchDir, suggestedName)),
+          filters: { "PNG image": ["png"] },
+        });
+        if (!target) return null;
+        const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+        await writeFile(target.fsPath, Buffer.from(base64, "base64"));
+        void vscode.window.showInformationMessage(`Saved ${basename(target.fsPath)}`);
+        return target.fsPath;
+      },
+    });
+    for (const m of pending.splice(0)) void session.handle(m);
+
+    // New time steps written by a running solver appear without reopening the viewer.
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dataset.watchDir), "*"));
+    let timer: NodeJS.Timeout | undefined;
+    const onChange = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void session?.reload().catch((e) => output.appendLine(String(e))), 1500);
+    };
+    disposables.push(watcher, watcher.onDidCreate(onChange), watcher.onDidDelete(onChange), { dispose: () => clearTimeout(timer) });
+    disposables.push(
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration("cfdViewer")) post({ type: "settings", settings: readSettings() });
+      }),
+    );
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    output.appendLine(`Failed to open ${path}: ${message}`);
+    // The webview shows the error once it is ready.
+    const fail = (m: ViewMessage) => {
+      if (m.type === "ready") post({ type: "error", message, context: "open" });
+    };
+    pending.forEach(fail);
+    disposables.push(panel.webview.onDidReceiveMessage(fail));
+  }
+}
+
+function webviewHtml(context: vscode.ExtensionContext, webview: vscode.Webview): string {
+  const script = webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "out", "webview.js"));
+  const style = webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "media", "viewer.css"));
+  const nonce = Array.from({ length: 32 }, () => Math.floor(Math.random() * 36).toString(36)).join("");
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data: blob:; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link href="${style}" rel="stylesheet">
+<title>CFD Viewer</title>
+</head>
+<body>
+<div id="app"></div>
+<script nonce="${nonce}" src="${script}"></script>
+</body>
+</html>`;
+}
