@@ -25,8 +25,8 @@ works for any solver that writes VTK or OpenFOAM files.
   (no triangulation diagonals).
 - **Slice**: a plane normal to X, Y or Z cuts all volume cells; the boundary surface can be clipped at the plane to look inside.
 - **Vectors**: arrows of a vector field such as `U` (on the slice in 3D, in every cell in 2D), and streamlines started
-  from the inflow boundary or from the slice plane. Streamlines follow the flow cell by cell, also on polyhedral and
-  tetrahedral meshes. Both are white or black so that they stand out, or colored like the surfaces.
+  from the inflow boundary or from the slice plane. Streamlines follow the flow cell by cell, so they also work
+  on unstructured meshes such as the tetrahedral mesh of a packed bed. Both are white or black so that they stand out, or colored like the surfaces.
 - **Time steps**: OpenFOAM time folders, numbered VTK files (`cells_0.5.vtu`, `cells_1.vtu`, ...), `.pvd` and `.series`
   collections. Step with the slider, the buttons, or the ←/→ keys, or play them. Time steps that a running solver writes
   appear by themselves.
@@ -64,17 +64,18 @@ cells are not drawn.
 | `result.write_vtk(dir)` → `cells_<t>.vtu` and `catalyst_<t>.vtp` | Click `cells_<t>.vtu`. The `catalyst_<t>.vtp` file with the same time is loaded as a second part, so gas-phase fields and surface coverages are in one view. |
 | Generated reactors (`Reactor.channel`, `tube`, `monolith`, `sphere`, `packed_bed` → `.write(dir)`) | Click `reactor.foam` (or open the folder) to inspect the mesh and its patches, including the catalytic walls. |
 
-![A packed bed with three catalyst types (blue, orange, green particles) inside a see-through tube](docs/images/packed-bed-catalysts.jpg)
+![A packed bed with Pt (silver), Rh (teal) and Pd (light cyan) catalyst particles inside a see-through tube](docs/images/packed-bed-catalysts.jpg)
 
 **Catalyst types.** pycatalyticFoam writes one patch per catalyst mechanism (`catalyst`, or `catalyst_<name>` when there
 are several, for example from `set_catalysts`, `set_particle_catalysts`, `set_channel_catalysts` or `mix_catalysts`) and
 puts inert walls in `walls`. With **Solid color** each of these patches has its own color, shown next to its name in the
 Parts list. A catalyst patch named after an element (`catalyst_Pt`, `catalyst_Rh`, `catalyst_Ni`, ...) gets that element's
 Jmol color (Pt silver, Rh teal, Ni green, Cu copper, Au gold, ...); when two of them would look alike (Rh and Pd are both
-teal in Jmol) the later one is made lighter or darker, and the other patches take colors that are clearly different. In a packed bed or a sphere reactor the vessel starts see-through, so the particles show in their catalyst
-colors; inert particles belong to `walls` and are see-through with the vessel (click the color box of `walls` to make
-it solid). The `catalyst_<t>.vtp` file of `write_vtk` holds all catalytic faces in one surface without their type, so
-use the OpenFOAM layout to see the types.
+teal in Jmol) the later one is made lighter or darker, and the other patches take colors that are clearly different.
+In a packed bed or a sphere reactor the vessel starts see-through, so the particles show in their catalyst colors;
+inert particles belong to `walls` and are see-through with the vessel (click the color box of `walls` to make it solid).
+The `catalyst_<t>.vtp` file of `write_vtk` holds all catalytic faces in one surface without their type, so use the
+OpenFOAM layout to see the types.
 
 **Surface coverages** such as `H(s)` are stored on the catalytic wall patches; inside the domain the field is uniform.
 The viewer colors the patches with these wall values and tells you which patches carry them. In 2D and axisymmetric

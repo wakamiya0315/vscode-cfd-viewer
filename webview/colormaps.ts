@@ -151,12 +151,16 @@ export function assignPatchColors(patches: { name: string; type: string }[]): [n
     used.push(best);
     out[i] = shifted ? fromLab(best) : rgb;
   });
+  // The other patches keep well away from the catalyst colors (a light blue wall next to a light blue Pd catalyst
+  // is far apart in numbers but still looks alike), and clearly apart from each other.
+  const fixed = used.slice();
   patches.forEach((_, i) => {
     if (out[i]) return;
     let pick = PATCH_COLORS[0];
     let pickDist = -1;
     for (const c of PATCH_COLORS) {
-      const d = minDist(toLab(c), used);
+      const lab = toLab(c);
+      const d = Math.min(minDist(lab, fixed) - 18, minDist(lab, used));
       if (d >= 22) {
         pick = c;
         break;

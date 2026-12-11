@@ -91,3 +91,26 @@ test("units from OpenFOAM dimensions", () => {
   assert.equal(unitFromDimensions([0, 2, -3, 0, 0, 0, 0]), "m^2 s^-3");
   assert.equal(unitFromDimensions(null), undefined);
 });
+
+test("patch name patterns: an exact name first, then the last matching pattern", async () => {
+  const root = tempDir("cfdv-re-");
+  writeTwoCellCase(root);
+  writeFields(root, "0.5");
+  const head = 'FoamFile\n{\n    version 2.0;\n    format ascii;\n    class volScalarField;\n    object p;\n}\n';
+  writeFileSync(
+    join(root, "0.5", "p"),
+    head +
+      "dimensions [0 2 -2 0 0 0 0];\ninternalField uniform 0;\nboundaryField\n{\n" +
+      '    outlet { type fixedValue; value uniform 3; }\n' +
+      '    "(walls|inlet)" { type fixedValue; value uniform 1; }\n' +
+      '    ".*" { type fixedValue; value uniform 2; }\n' +
+      '    "wall.*" { type fixedValue; value uniform 4; }\n' +
+      '    frontAndBack { type empty; }\n}\n',
+  );
+  const ds = await openDataset(root);
+  const step = await ds.loadStep(ds.steps.length - 1);
+  const p = await step.parts[0].getField("p");
+  assert.deepEqual(Array.from(p.patchValues![0]!), [2]); // inlet: ".*" comes after "(walls|inlet)"
+  assert.deepEqual(Array.from(p.patchValues![1]!), [3]); // outlet: exact name
+  assert.deepEqual(Array.from(p.patchValues![2]!), [4, 4, 4, 4]); // walls: "wall.*" is the last match
+});

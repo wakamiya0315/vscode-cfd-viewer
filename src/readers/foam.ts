@@ -667,8 +667,11 @@ export async function readVolField(path: string, name: string, nCells: number, p
 function findPatchEntry(bf: FoamDict, p: BoundaryPatch): FoamValue | undefined {
   const direct = bf.get(p.name);
   if (direct) return direct;
-  // Regular expression keys ("(inlet|outlet)", ".*Wall") and patch groups.
-  for (const [k, v] of bf) {
+  // Regular expression keys ("(inlet|outlet)", ".*Wall") and patch groups. As in OpenFOAM, when several patterns
+  // match, the last one in the file wins.
+  const entries = [...bf];
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const [k, v] = entries[i];
     if (/[.*|()[\]]/.test(k)) {
       try {
         if (new RegExp(`^(?:${k})$`).test(p.name)) return v;

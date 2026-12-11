@@ -3,11 +3,14 @@
 ## 0.1.0 (2026-12-11)
 
 - Vectors: arrows of a vector field (on the slice in 3D, in every cell in 2D) and streamlines from the inflow boundary or
-  the slice plane, traced cell by cell on any polyhedral mesh.
+  the slice plane, traced cell by cell (also on tetrahedral meshes).
 - Export: PNG at 2× or 4× the screen resolution and with a transparent background, copy the view to the clipboard, and
   CSV of the cells, the boundary faces or the cells on the slice, with the shown field or all fields.
 - Catalyst patches named after an element (`catalyst_Pt`, ...) get the element's Jmol color, kept apart from each other
   and from the other patches.
+- More distinct colors for walls, inlets and outlets next to catalyst colors.
+- OpenFOAM fields: when several patch-name patterns in `boundaryField` match a patch, the last one applies, as in
+  OpenFOAM (the first one was used before).
 - Large meshes: OpenFOAM mesh files are read straight into typed arrays (4 million cells: 1.3 GB instead of 3.3 GB of
   memory while reading), and slices only visit the cells they cut.
 - 2D and axisymmetric cases: walls, catalytic walls, inlets and outlets, which are seen edge-on, are drawn as colored
