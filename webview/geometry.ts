@@ -227,3 +227,102 @@ export function componentNames(ncomp: number): string[] {
   if (ncomp === 2) return ["X", "Y"];
   return Array.from({ length: ncomp }, (_, i) => String(i));
 }
+
+export interface OutlineGeom {
+  /** Segment end points (6 floats per segment). */
+  positions: Float32Array;
+  /** Patch-local face index of every segment. */
+  segFace: Int32Array;
+  /** Mesh point ids of the two ends of every segment. */
+  segPoints: Int32Array;
+}
+
+/**
+ * Edges of the faces that are seen edge-on when looking along `axis` (face normal nearly perpendicular to it),
+ * leaving out the edges that run along the axis. In a 2D case these are the lines of the walls, inlets and outlets
+ * on the front and back planes; empty and wedge faces, which face the axis, give none.
+ */
+export function buildOutline(mesh: MeshPayload, faces: Int32Array, axis: number): OutlineGeom {
+  const { faceOffsets: fo, faceVerts: fv, points: P } = mesh;
+  const pos: number[] = [];
+  const segFace: number[] = [];
+  const segPoints: number[] = [];
+  const nrm = [0, 0, 0];
+  const dir = [0, 0, 0];
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i];
+    const s = fo[f];
+    const n = fo[f + 1] - s;
+    if (n < 3) continue;
+    newellNormal(P, fv, s, n, nrm);
+    const len = Math.hypot(nrm[0], nrm[1], nrm[2]);
+    if (!(len > 0) || Math.abs(nrm[axis]) > 0.3 * len) continue;
+    for (let k = 0; k < n; k++) {
+      const a = fv[s + k];
+      const b = fv[s + ((k + 1) % n)];
+      for (let c = 0; c < 3; c++) dir[c] = P[b * 3 + c] - P[a * 3 + c];
+      const el = Math.hypot(dir[0], dir[1], dir[2]);
+      if (!(el > 0) || Math.abs(dir[axis]) > 0.5 * el) continue;
+      pos.push(P[a * 3], P[a * 3 + 1], P[a * 3 + 2], P[b * 3], P[b * 3 + 1], P[b * 3 + 2]);
+      segFace.push(i);
+      segPoints.push(a, b);
+    }
+  }
+  return { positions: Float32Array.from(pos), segFace: Int32Array.from(segFace), segPoints: Int32Array.from(segPoints) };
+}
+
+/** Sum of the face area vectors (Newell normals) of the given faces: area times the mean normal. */
+export function vectorArea(mesh: MeshPayload, faces: Int32Array): [number, number, number] {
+  const { faceOffsets: fo, faceVerts: fv, points: P } = mesh;
+  const sum: [number, number, number] = [0, 0, 0];
+  const nrm = [0, 0, 0];
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i];
+    if (fo[f + 1] - fo[f] < 3) continue;
+    newellNormal(P, fv, fo[f], fo[f + 1] - fo[f], nrm);
+    for (let c = 0; c < 3; c++) sum[c] += nrm[c] / 2;
+  }
+  return sum;
+}
+
+/** Bounding box of the points of the given faces, or null for none. */
+export function facesBounds(mesh: MeshPayload, faces: Int32Array): { lo: number[]; hi: number[] } | null {
+  const { faceOffsets: fo, faceVerts: fv, points: P } = mesh;
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i];
+    for (let k = fo[f]; k < fo[f + 1]; k++)
+      for (let c = 0; c < 3; c++) {
+        const v = P[fv[k] * 3 + c];
+        if (v < lo[c]) lo[c] = v;
+        if (v > hi[c]) hi[c] = v;
+      }
+  }
+  return Number.isFinite(lo[0]) ? { lo, hi } : null;
+}
+
+/**
+ * True when the box lies strictly inside the data box on all six sides, such as a particle in a packed bed: such
+ * a surface is hidden behind the outer boundaries. A channel wall that runs the whole length is not enclosed.
+ */
+export function isEnclosed(box: { lo: number[]; hi: number[] }, data: { lo: number[]; hi: number[] }): boolean {
+  const diag = Math.hypot(data.hi[0] - data.lo[0], data.hi[1] - data.lo[1], data.hi[2] - data.lo[2]);
+  const gap = 1e-4 * diag;
+  for (let c = 0; c < 3; c++) if (box.lo[c] <= data.lo[c] + gap || box.hi[c] >= data.hi[c] - gap) return false;
+  return true;
+}
+
+function newellNormal(P: Float32Array, fv: Int32Array, s: number, n: number, out: number[]): void {
+  let x = 0, y = 0, z = 0;
+  for (let k = 0; k < n; k++) {
+    const a = fv[s + k] * 3;
+    const b = fv[s + ((k + 1) % n)] * 3;
+    x += (P[a + 1] - P[b + 1]) * (P[a + 2] + P[b + 2]);
+    y += (P[a + 2] - P[b + 2]) * (P[a] + P[b]);
+    z += (P[a] - P[b]) * (P[a + 1] + P[b + 1]);
+  }
+  out[0] = x;
+  out[1] = y;
+  out[2] = z;
+}

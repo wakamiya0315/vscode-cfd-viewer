@@ -69,8 +69,9 @@ export function lut(name: string): Float32Array {
 }
 
 /** Distinct colors for patches when no field is shown. */
+// Saturated enough to stand apart from each other and from the neutral gray of 2D front and back planes.
 export const PATCH_COLORS: [number, number, number][] = [
-  [0.65, 0.72, 0.82], [0.95, 0.62, 0.33], [0.45, 0.75, 0.45], [0.86, 0.45, 0.45], [0.66, 0.55, 0.82],
-  [0.62, 0.5, 0.42], [0.92, 0.6, 0.8], [0.6, 0.6, 0.6], [0.8, 0.8, 0.35], [0.35, 0.78, 0.82],
-  [0.3, 0.5, 0.8], [0.9, 0.85, 0.6],
+  [0.33, 0.6, 0.92], [0.95, 0.6, 0.3], [0.42, 0.76, 0.4], [0.88, 0.38, 0.38], [0.7, 0.5, 0.9],
+  [0.95, 0.84, 0.3], [0.3, 0.8, 0.8], [0.92, 0.52, 0.78], [0.64, 0.48, 0.34], [0.62, 0.86, 0.28],
+  [0.25, 0.38, 0.75], [0.85, 0.72, 0.55],
 ];

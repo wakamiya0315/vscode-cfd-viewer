@@ -219,6 +219,13 @@ button.link {
   height: 9px;
   border-radius: 2px;
   flex: none;
+  cursor: pointer;
+}
+
+.swatch.ghost {
+  opacity: 0.35;
+  outline: 1px dashed var(--muted);
+  outline-offset: 1px;
 }
 
 .filter {

@@ -2,7 +2,7 @@
   "name": "cfd-viewer",
   "displayName": "CFD Viewer",
   "description": "View CFD results and meshes (VTK, OpenFOAM, pycatalyticFoam) in 3D inside VS Code.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "wakamiya0315",
   "license": "MIT",
   "author": {

@@ -3,7 +3,24 @@
 import * as THREE from "three";
 import type { Association, FieldInfo, HostMessage, MeshPayload, PartPayload, StepInfo, ViewMessage, ViewerSettings } from "../src/shared/protocol";
 import { COLORMAP_NAMES, lut, PATCH_COLORS } from "./colormaps";
-import { buildCellFaces, buildSlice, buildSurface, componentNames, componentValue, type CellFaces, type SliceGeom, type SurfaceGeom } from "./geometry";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
+import {
+  buildCellFaces,
+  buildOutline,
+  buildSlice,
+  buildSurface,
+  componentNames,
+  componentValue,
+  facesBounds,
+  isEnclosed,
+  vectorArea,
+  type CellFaces,
+  type OutlineGeom,
+  type SliceGeom,
+  type SurfaceGeom,
+} from "./geometry";
 import { View3D, type ViewDir } from "./view3d";
 
 declare function acquireVsCodeApi(): { postMessage(m: ViewMessage): void };
@@ -63,6 +80,15 @@ interface PatchView {
   surface: THREE.Mesh;
   edges: THREE.LineSegments;
   colors: Float32Array;
+  /** 2D cases: the patch seen edge-on, drawn as thick lines in the same colors as the surface would have. */
+  outline: OutlineView | null;
+}
+
+interface OutlineView {
+  axis: number;
+  geom: OutlineGeom;
+  line: LineSegments2;
+  colors: Float32Array;
 }
 
 interface SliceView {
@@ -105,6 +131,8 @@ const state = {
   smooth: false,
   slice: { on: false, axis: 2, pos: 0.5, clip: true },
   hidden: new Set<string>(),
+  /** Patches drawn see-through, so that what is inside shows. */
+  ghost: new Set<string>(),
   playing: false,
   settings: { background: "theme", colormap: "Turbo", zoomSpeed: 1 } as ViewerSettings,
   firstStep: true,
@@ -234,6 +262,7 @@ window.addEventListener("unhandledrejection", (e) => {
 view.onAfterRender = () => drawLegend();
 // The clipped half is always the one on the camera's side of the slice, so the cut stays visible.
 view.onBeforeRender = (camera) => {
+  outlineMat.resolution.set(view.renderer.domElement.clientWidth, view.renderer.domElement.clientHeight);
   if (!(state.slice.on && state.slice.clip)) return;
   const axis = state.slice.axis;
   const d = sliceOffset();
@@ -261,21 +290,30 @@ const overlayMat = surfMat.clone();
 overlayMat.polygonOffsetFactor = 1;
 overlayMat.polygonOffsetUnits = 1;
 const sliceMat = surfMat.clone();
+// See-through patches: drawn after the opaque ones, without hiding what lies behind.
+const ghostMat = surfMat.clone();
+ghostMat.transparent = true;
+ghostMat.opacity = 0.16;
+ghostMat.depthWrite = false;
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.45 });
 const sliceEdgeMat = edgeMat.clone();
+// Lines of patches seen edge-on in 2D cases, a few pixels wide (resolution is set before each render).
+const outlineMat = new LineMaterial({ vertexColors: true, linewidth: 4, worldUnits: false });
 
 function updateMaterials(): void {
   const clip = state.slice.on && state.slice.clip ? [clipPlane] : [];
   surfMat.clippingPlanes = clip;
   overlayMat.clippingPlanes = clip;
+  ghostMat.clippingPlanes = clip;
   edgeMat.clippingPlanes = clip;
+  outlineMat.clippingPlanes = clip;
   const wire = state.representation === "wireframe";
   const lightBg = backgroundIsLight();
   const color = wire ? (lightBg ? 0x303030 : 0xd0d6e0) : 0x101010;
   edgeMat.color.setHex(color);
   edgeMat.opacity = wire ? 0.85 : 0.42;
   sliceEdgeMat.color.setHex(0x101010);
-  for (const m of [surfMat, overlayMat, edgeMat]) m.needsUpdate = true;
+  for (const m of [surfMat, overlayMat, ghostMat, edgeMat, outlineMat]) m.needsUpdate = true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -371,8 +409,16 @@ function onStep(index: number, payloads: PartPayload[], warnings: string[]): voi
   for (const id of [...state.meshCache.keys()]) if (!used.has(id)) state.meshCache.delete(id);
 
   updateBounds();
+  updateOutlines();
   if (state.firstStep) {
     state.firstStep = false;
+    defaultGhosts();
+    view.isoDir.copy(isoDirection());
+    // 2D cases: parallel projection, so that the front and back lines of a boundary fall on each other.
+    if (state.thinAxis !== null) {
+      ($("parallel") as HTMLInputElement).checked = true;
+      view.setParallel(true);
+    }
     view.view("iso", state.thinAxis);
     chooseDefaultField();
     if (state.thinAxis !== null) {
@@ -428,7 +474,7 @@ function buildPart(name: string, mesh: MeshPayload, fields: FieldInfo[], surface
     eg.setAttribute("position", new THREE.BufferAttribute(geom.edges, 3));
     const edges = new THREE.LineSegments(eg, edgeMat);
     group.add(surface, edges);
-    return { name: p.name, type: p.type, index, faces: p.faces, geom, surface, edges, colors };
+    return { name: p.name, type: p.type, index, faces: p.faces, geom, surface, edges, colors, outline: null };
   });
   view.root.add(group);
   return { name, meshId: mesh.id, mesh, fields, surfaceOnly, group, patches, cellFaces: null, slice: null, field: null };
@@ -439,8 +485,80 @@ function disposePart(p: PartView): void {
   for (const pv of p.patches) {
     pv.surface.geometry.dispose();
     pv.edges.geometry.dispose();
+    pv.outline?.line.geometry.dispose();
   }
   disposeSlice(p);
+}
+
+/** Builds (or drops) the edge-on lines of every patch for the current thin axis. */
+function updateOutlines(): void {
+  const changed = new Set<PartView>();
+  for (const p of state.parts)
+    for (const pv of p.patches) {
+      // VTK volume data have one "boundary" patch: its outline would only repeat the cell colors at the border.
+      const axis = state.thinAxis !== null && pv.type !== "boundary" ? state.thinAxis : null;
+      if ((pv.outline?.axis ?? null) === axis) continue;
+      if (pv.outline) {
+        p.group.remove(pv.outline.line);
+        pv.outline.line.geometry.dispose();
+        pv.outline = null;
+      }
+      if (axis === null) continue;
+      const geom = buildOutline(p.mesh, pv.faces, axis);
+      if (!geom.segFace.length) continue;
+      const g = new LineSegmentsGeometry();
+      g.setPositions(geom.positions);
+      const colors = new Float32Array(geom.positions.length);
+      g.setColors(colors); // keeps this array: recoloring writes into it
+      const line = new LineSegments2(g, outlineMat);
+      p.group.add(line);
+      pv.outline = { axis, geom, line, colors };
+      changed.add(p);
+    }
+  for (const p of changed) recolorPart(p);
+}
+
+/**
+ * When some patches lie inside the others (particles in a packed bed, a sphere in a tube), the outer ones are
+ * drawn see-through at first, so that the inner surfaces show. 3D data only; the user can change it per patch.
+ */
+function defaultGhosts(): void {
+  state.ghost.clear();
+  if (state.thinAxis !== null) return;
+  const data = { lo: dataBox.min.toArray(), hi: dataBox.max.toArray() };
+  const outer: string[] = [];
+  let inner = false;
+  for (const p of state.parts)
+    for (const pv of p.patches) {
+      if (!pv.faces.length || pv.type === "empty" || pv.type === "wedge") continue;
+      const b = facesBounds(p.mesh, pv.faces);
+      if (b && isEnclosed(b, data)) inner = true;
+      else outer.push(patchKey(p, pv));
+    }
+  if (inner) for (const k of outer) state.ghost.add(k);
+}
+
+/** Default view direction, turned so that the camera does not look at a symmetry plane from outside. */
+function isoDirection(): THREE.Vector3 {
+  const d = new THREE.Vector3(0.55, -1, 0.65).normalize();
+  for (const p of state.parts)
+    for (const pv of p.patches) {
+      if (!/^symmetry/.test(pv.type) || !pv.faces.length) continue;
+      const n = new THREE.Vector3(...vectorArea(p.mesh, pv.faces));
+      if (n.lengthSq() === 0) continue;
+      n.normalize();
+      const dn = d.dot(n);
+      if (dn > 0) d.addScaledVector(n, -2 * dn);
+    }
+  return d;
+}
+
+/** Front and back planes of 2D and axisymmetric cases: neutral, so that the colored boundary lines stand out. */
+const PLANE_COLOR: [number, number, number] = [0.6, 0.63, 0.68];
+
+function patchColor(p: PartView, pv: PatchView): [number, number, number] {
+  if (pv.type === "empty" || pv.type === "wedge") return PLANE_COLOR;
+  return PATCH_COLORS[(state.parts.indexOf(p) * 3 + pv.index) % PATCH_COLORS.length];
 }
 
 function disposeSlice(p: PartView): void {
@@ -461,8 +579,11 @@ function applyVisibility(): void {
     p.group.visible = !state.hidden.has(partKey(p));
     for (const pv of p.patches) {
       const vis = !state.hidden.has(patchKey(p, pv));
+      const ghost = state.ghost.has(patchKey(p, pv));
+      pv.surface.material = ghost ? ghostMat : p.surfaceOnly ? overlayMat : surfMat;
       pv.surface.visible = vis && !wire;
-      pv.edges.visible = vis && edges;
+      pv.edges.visible = vis && (wire || (edges && !ghost));
+      if (pv.outline) pv.outline.line.visible = vis;
     }
     if (p.slice) {
       p.slice.surface.visible = true;
@@ -693,15 +814,22 @@ function recolorPart(p: PartView): void {
   const solid = state.fieldName === SOLID || state.fieldName === null;
   const f = p.field;
   const comp = state.component;
+  const tmp = new Float32Array(3);
   for (const pv of p.patches) {
     const colors = pv.colors;
+    const ol = pv.outline;
     const nTri = pv.geom.triFace.length;
     if (solid || !f) {
-      const c = solid ? PATCH_COLORS[(state.parts.indexOf(p) * 3 + pv.index) % PATCH_COLORS.length] : [0.62, 0.62, 0.62];
+      const c = solid ? patchColor(p, pv) : [0.62, 0.62, 0.62];
       for (let i = 0; i < colors.length; i += 3) colors.set(c, i);
+      if (ol) for (let i = 0; i < ol.colors.length; i += 3) ol.colors.set(c, i);
     } else if (f.association === "point") {
       const vp = pv.geom.vertPoint;
       for (let k = 0; k < vp.length; k++) map(componentValue(f.values, vp[k], f.components, comp), colors, k * 3);
+      if (ol) {
+        const sp = ol.geom.segPoints;
+        for (let k = 0; k < sp.length; k++) map(componentValue(f.values, sp[k], f.components, comp), ol.colors, k * 3);
+      }
     } else {
       const pvals = f.patchValues?.[pv.index] ?? null;
       const owner = p.mesh.owner;
@@ -723,10 +851,14 @@ function recolorPart(p: PartView): void {
             cnt.set(pt, (cnt.get(pt) ?? 0) + 1);
           }
         }
-        for (let k = 0; k < vp.length; k++) map(sum.get(vp[k])! / cnt.get(vp[k])!, colors, k * 3);
+        const at = (pt: number) => sum.get(pt)! / cnt.get(pt)!;
+        for (let k = 0; k < vp.length; k++) map(at(vp[k]), colors, k * 3);
+        if (ol) {
+          const sp = ol.geom.segPoints;
+          for (let k = 0; k < sp.length; k++) map(at(sp[k]), ol.colors, k * 3);
+        }
       } else {
         const tf = pv.geom.triFace;
-        const tmp = new Float32Array(3);
         let lastFace = -1;
         for (let t = 0; t < nTri; t++) {
           if (tf[t] !== lastFace) {
@@ -737,9 +869,18 @@ function recolorPart(p: PartView): void {
           colors.set(tmp, t * 9 + 3);
           colors.set(tmp, t * 9 + 6);
         }
+        if (ol) {
+          const sf = ol.geom.segFace;
+          for (let s = 0; s < sf.length; s++) {
+            map(faceValue(sf[s]), tmp, 0);
+            ol.colors.set(tmp, s * 6);
+            ol.colors.set(tmp, s * 6 + 3);
+          }
+        }
       }
     }
     (pv.surface.geometry.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+    if (ol) (ol.line.geometry.getAttribute("instanceColorStart") as THREE.InterleavedBufferAttribute).data.needsUpdate = true;
   }
   if (p.slice) colorSlice(p, map);
 }
@@ -791,7 +932,10 @@ function updateHint(): void {
       return v.length > 0 && v[0] !== lo;
     });
     if (lo === hi && varying.length) {
-      text = `${f0.name} is uniform inside the domain and varies on: ${varying.map((v) => v.name).join(", ")}. Rotate the view or hide other patches to see it.`;
+      const where = varying.map((v) => v.name).join(", ");
+      text = varying.every((v) => v.outline)
+        ? `${f0.name} is uniform inside the domain and varies on: ${where} (the colored lines at the boundary).`
+        : `${f0.name} is uniform inside the domain and varies on: ${where}. Rotate the view or hide other patches to see it.`;
     }
   }
   hint.textContent = text;
@@ -878,12 +1022,29 @@ function buildTree(): void {
     for (const pv of p.patches) {
       const box = h("input", { type: "checkbox", checked: !state.hidden.has(patchKey(p, pv)) });
       box.addEventListener("change", () => toggle(patchKey(p, pv), (box as HTMLInputElement).checked));
-      const swatch = PATCH_COLORS[(state.parts.indexOf(p) * 3 + pv.index) % PATCH_COLORS.length];
+      const swatch = patchColor(p, pv);
+      const ghost = state.ghost.has(patchKey(p, pv));
+      const chip = h("span", {
+        class: ghost ? "swatch ghost" : "swatch",
+        style: `background: rgb(${swatch.map((c) => Math.round(c * 255)).join(",")})`,
+        title: ghost ? "See-through. Click to make it solid." : "Click to make it see-through.",
+      });
+      chip.addEventListener("click", (e) => {
+        e.preventDefault(); // inside the label: do not toggle the checkbox
+        e.stopPropagation();
+        const key = patchKey(p, pv);
+        if (!state.ghost.delete(key)) state.ghost.add(key);
+        buildTree();
+        applyVisibility();
+      });
       const row = h(
         "label",
-        { class: "patch", title: `${pv.name} (${pv.type}, ${pv.faces.length} faces). Double-click to show only this patch.` },
+        {
+          class: "patch",
+          title: `${pv.name} (${pv.type}, ${pv.faces.length} faces). Click the color box to make it see-through; double-click to show only this patch.`,
+        },
         box,
-        h("span", { class: "swatch", style: `background: rgb(${swatch.map((c) => Math.round(c * 255)).join(",")})` }),
+        chip,
         h("span", { class: "name" }, pv.name),
         h("span", { class: "detail" }, pv.faces.length ? pv.type : "empty"),
       );
@@ -1121,7 +1282,7 @@ function probe(x: number, y: number): void {
   const objects: THREE.Object3D[] = [];
   for (const p of state.parts) {
     if (!p.group.visible) continue;
-    for (const pv of p.patches) if (pv.surface.visible) objects.push(pv.surface);
+    for (const pv of p.patches) if (pv.surface.visible && pv.surface.material !== ghostMat) objects.push(pv.surface);
     if (p.slice) objects.push(p.slice.surface);
   }
   const clipping = state.slice.on && state.slice.clip;

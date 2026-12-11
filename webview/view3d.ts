@@ -28,6 +28,8 @@ export class View3D {
   onBeforeRender: ((camera: THREE.Camera) => void) | null = null;
   /** Multiplier for zooming with the wheel, a two-finger trackpad scroll or a pinch (setting cfdViewer.zoomSpeed). */
   zoomSpeed = 1;
+  /** Direction from the target to the camera for the "iso" view of 3D data. */
+  readonly isoDir = new THREE.Vector3(0.55, -1, 0.65).normalize();
 
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false });
@@ -178,7 +180,7 @@ export class View3D {
         if (thinAxis === 2) { d.set(0, 0, 1); up.set(0, 1, 0); }
         else if (thinAxis === 1) { d.set(0, -1, 0); }
         else if (thinAxis === 0) { d.set(1, 0, 0); }
-        else d.set(0.55, -1, 0.65).normalize();
+        else d.copy(this.isoDir).normalize();
         break;
     }
     const fov = THREE.MathUtils.degToRad(this.perspective.fov);
