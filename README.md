@@ -4,7 +4,7 @@ View CFD results and meshes in 3D inside VS Code. It opens VTK and OpenFOAM data
 It is developed alongside [pycatalyticFoam](https://github.com/wakamiya0315/pycatalyticFoam) (catalytic reacting flows) and
 works for any solver that writes VTK or OpenFOAM files.
 
-> **Status:** early preview (v0.1.0). The basics of a CFD viewer are in place.
+> **Status:** early preview (v0.1.1). The basics of a CFD viewer are in place.
 
 ![CFD Viewer showing a cutaway of a 65k-cell reactor mesh with four catalyst spheres](docs/images/mesh-slice.jpg)
 

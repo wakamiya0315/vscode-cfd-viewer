@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 (2026-12-11)
+
+- The author and copyright holder is now `wakamiya0315`, the publisher name.
+- Releases are published by a GitHub Actions workflow when a version tag is pushed.
+
 ## 0.1.0 (2026-12-11)
 
 - Vectors: arrows of a vector field (on the slice in 3D, in every cell in 2D) and streamlines from the inflow boundary or
