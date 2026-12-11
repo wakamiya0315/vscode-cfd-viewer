@@ -38,6 +38,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("cfdViewer._snapshotAll", () => {
       for (const p of panels) void p.webview.postMessage({ type: "snapshot" } satisfies HostMessage);
     }),
+    vscode.commands.registerCommand("cfdViewer._selfTestAll", () => {
+      for (const p of panels) void p.webview.postMessage({ type: "selfTest" } satisfies HostMessage);
+    }),
     vscode.commands.registerCommand("cfdViewer.openDialog", async () => {
       const picked = await vscode.window.showOpenDialog({
         canSelectFiles: true,

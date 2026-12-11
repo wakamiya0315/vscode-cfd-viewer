@@ -22,6 +22,7 @@ export async function run(): Promise<void> {
   const logFile = join(dir, "log.txt");
   const logText = () => (existsSync(logFile) ? readFileSync(logFile, "utf8") : "");
   const pngs = () => readdirSync(dir).filter((f) => f.endsWith(".png"));
+  const csvs = () => readdirSync(dir).filter((f) => f.endsWith(".csv"));
   const failures: string[] = [];
   for (const c of cases) {
     const before = logText().length;
@@ -38,6 +39,12 @@ export async function run(): Promise<void> {
       await sleep(2500); // let the field arrive and the view render
       await vscode.commands.executeCommand("cfdViewer._snapshotAll");
       await waitFor(() => pngs().length > nPng, 60000, `the PNG of ${c}`);
+      if (/webview error|Error:/.test(logText().slice(before))) throw new Error(logText().slice(before).trim());
+      // Arrows, streamlines, CSV of all fields and another PNG.
+      const nCsv = csvs().length;
+      await vscode.commands.executeCommand("cfdViewer._selfTestAll");
+      await waitFor(() => /self test:/.test(logText().slice(before)) && csvs().length > nCsv, 60000, `the vectors and CSV of ${c}`);
+      console.log(`[cfd-viewer check] ${c}: ${/self test: [^\n]*/.exec(logText().slice(before))![0]}`);
       if (/webview error|Error:/.test(logText().slice(before))) throw new Error(logText().slice(before).trim());
       // A solver writing a new time folder: the open viewer must pick it up by itself.
       const watch = process.env.CFD_VIEWER_TEST_WATCH;

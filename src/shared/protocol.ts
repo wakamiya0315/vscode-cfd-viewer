@@ -80,7 +80,9 @@ export type HostMessage =
   | { type: "settings"; settings: ViewerSettings }
   | { type: "imageSaved"; path: string }
   /** Save the current view (used by the automated VS Code check). */
-  | { type: "snapshot" };
+  | { type: "snapshot" }
+  /** Turn on arrows and streamlines, then save CSV and PNG (used by the automated VS Code check). */
+  | { type: "selfTest" };
 
 export type ViewMessage =
   | { type: "ready" }

@@ -457,8 +457,33 @@ window.addEventListener("message", (e: MessageEvent<HostMessage>) => {
     case "snapshot":
       saveImage();
       break;
+    case "selfTest":
+      void selfTest();
+      break;
   }
 });
+
+/** Automated check: arrows and streamlines on, then CSV of all fields and a PNG. */
+async function selfTest(): Promise<void> {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  if (!$("vectorSection").classList.contains("hidden")) {
+    for (const id of ["arrowsOn", "linesOn"]) {
+      const el = $(id) as HTMLInputElement;
+      el.checked = true;
+      el.dispatchEvent(new Event("change"));
+    }
+    const waiting = () => state.parts.some((p) => !p.surfaceOnly && p.mesh.nVolumeCells > 0 && p.fields.some((f) => f.name === state.flow.field) && !p.vec);
+    for (let i = 0; i < 200 && waiting(); i++) await sleep(100);
+    await sleep(500);
+  }
+  const arrows = state.parts.reduce((n, p) => n + (p.arrows?.count ?? 0), 0);
+  const lines = state.parts.reduce((n, p) => n + (p.stream ? p.stream.data.lineStart.length - 1 : 0), 0);
+  post({ type: "log", message: `self test: ${arrows} arrows, ${lines} streamlines` });
+  ($("csvScope") as HTMLSelectElement).value = "cells";
+  ($("csvFields") as HTMLSelectElement).value = "all";
+  exportCsv();
+  saveImage();
+}
 
 function onInit(title: string, source: string, steps: StepInfo[], initial: number, settings: ViewerSettings): void {
   state.title = title;
