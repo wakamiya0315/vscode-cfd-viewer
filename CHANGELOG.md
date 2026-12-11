@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (2026-12-11)
+
+- Shorter README with an Installation section; building and releasing moved to CONTRIBUTING.md.
+
 ## 0.1.1 (2026-12-11)
 
 - The author and copyright holder is now `wakamiya0315`, the publisher name.
