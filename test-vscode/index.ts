@@ -42,8 +42,15 @@ export async function run(): Promise<void> {
       if (/webview error|Error:/.test(logText().slice(before))) throw new Error(logText().slice(before).trim());
       // Arrows, streamlines, CSV of all fields and another PNG.
       const nCsv = csvs().length;
+      // The PNG has the same name as the first one, so count the "saved" lines instead of the files.
+      const savedPngs = () => (logText().slice(before).match(/saved [^\n]*\.png/g) ?? []).length;
+      const nSaved = savedPngs();
       await vscode.commands.executeCommand("cfdViewer._selfTestAll");
-      await waitFor(() => /self test:/.test(logText().slice(before)) && csvs().length > nCsv, 60000, `the vectors and CSV of ${c}`);
+      await waitFor(
+        () => /self test:/.test(logText().slice(before)) && csvs().length > nCsv && savedPngs() > nSaved,
+        60000,
+        `the vectors, CSV and PNG of ${c}`,
+      );
       console.log(`[cfd-viewer check] ${c}: ${/self test: [^\n]*/.exec(logText().slice(before))![0]}`);
       if (/webview error|Error:/.test(logText().slice(before))) throw new Error(logText().slice(before).trim());
       // A solver writing a new time folder: the open viewer must pick it up by itself.

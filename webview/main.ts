@@ -1670,7 +1670,8 @@ function inflowFaces(p: PartView): Int32Array {
   const v = [0, 0, 0];
   const pts = new Int32Array(256);
   for (const pv of p.patches) {
-    if (pv.type === "empty" || pv.type === "wedge" || /^symmetry/.test(pv.type)) continue;
+    // Flow enters through inlets, not walls (a wall with a zeroGradient velocity would otherwise seed lines).
+    if (pv.type === "empty" || pv.type === "wedge" || pv.type === "wall" || /^symmetry/.test(pv.type)) continue;
     const pvals = f.association === "cell" ? (f.patchValues?.[pv.index] ?? null) : null;
     for (let i = 0; i < pv.faces.length; i++) {
       const face = pv.faces[i];

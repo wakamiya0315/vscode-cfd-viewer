@@ -105,10 +105,15 @@ function readSettings(): ViewerSettings {
 async function attachViewer(context: vscode.ExtensionContext, panel: vscode.WebviewPanel, path: string): Promise<void> {
   panel.iconPath = vscode.Uri.joinPath(context.extensionUri, "media", "icon.png");
   panel.webview.html = webviewHtml(context, panel.webview);
-  const post = (m: HostMessage) => void panel.webview.postMessage(m);
+  // Replies that arrive after the viewer was closed (a field, a saved file) are dropped.
+  let disposed = false;
+  const post = (m: HostMessage) => {
+    if (!disposed) void panel.webview.postMessage(m).then(undefined, () => undefined);
+  };
   const disposables: vscode.Disposable[] = [];
   panels.add(panel);
   panel.onDidDispose(() => {
+    disposed = true;
     panels.delete(panel);
     disposables.forEach((d) => d.dispose());
   });
