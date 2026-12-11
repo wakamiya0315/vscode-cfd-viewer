@@ -505,6 +505,8 @@ export async function readVolField(path: string, name: string, nCells: number, p
     if (!(entry instanceof Map)) return null;
     const type = entry.get("type");
     if (Array.isArray(type) && (type[0] === "empty" || type[0] === "wedge" || type[0] === "symmetryPlane")) return null;
+    // noSlip walls carry no value entry; the wall value is zero.
+    if (Array.isArray(type) && type[0] === "noSlip") return new Float64Array(p.nFaces * components);
     const v = entry.get("value");
     if (!isFieldValue(v)) return null;
     if (v.kind === "nonuniform" && v.values.length !== p.nFaces * components) return null;
