@@ -1,0 +1,67 @@
+name: Release
+
+# Push a tag such as v0.1.1 (the same as "version" in package.json, with a section for it in CHANGELOG.md) to
+# publish that version to the VS Code Marketplace and to GitHub Releases. The Marketplace accepts this workflow
+# through the publisher's Trusted Publishing policy (OIDC), so no token is stored in the repository.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # create the GitHub release
+  id-token: write # trusted publishing to the Marketplace
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Check that the tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in package.json"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" '/^## / { if (found) exit; if ($2 == v) { found = 1; next } } found' CHANGELOG.md \
+            | sed '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for $VERSION"
+            exit 1
+          fi
+          printf '\nInstall from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=wakamiya0315.cfd-viewer), or download `cfd-viewer-%s.vsix` below and run `code --install-extension cfd-viewer-%s.vsix`.\n' \
+            "$VERSION" "$VERSION" >> notes.md
+
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx vsce package --out "cfd-viewer-$VERSION.vsix"
+
+      - name: Publish to the VS Code Marketplace
+        # --skip-duplicate: a rerun after the Marketplace already has this version goes on to the GitHub release.
+        run: npx vsce publish --oidc --skip-duplicate --packagePath "cfd-viewer-$VERSION.vsix"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "cfd-viewer-$VERSION.vsix" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "cfd-viewer-$VERSION.vsix" --verify-tag \
+              --title "$GITHUB_REF_NAME" --notes-file notes.md
+          fi
