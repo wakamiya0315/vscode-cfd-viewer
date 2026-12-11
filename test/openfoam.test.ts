@@ -6,7 +6,7 @@ import { openDataset, OpenFoamCase } from "../src/core/datasets";
 import { unitFromDimensions } from "../src/readers/foam";
 import { tempDir, writeFields, writeTwoCellCase } from "./helpers";
 
-for (const variant of [{}, { binary: true }, { gzip: true }, { binary: true, gzip: true }]) {
+for (const variant of [{}, { binary: true }, { gzip: true }, { binary: true, gzip: true }, { binary: true, wide: true }]) {
   const label = JSON.stringify(variant);
   test(`OpenFOAM two-cell case ${label}`, async () => {
     const root = tempDir("cfdv-of-");
@@ -37,20 +37,21 @@ for (const variant of [{}, { binary: true }, { gzip: true }, { binary: true, gzi
       [["U", 3, "m/s"], ["T", 1, "K"], ["H(s)", 1, ""]],
     );
 
+    const round = (a: ArrayLike<number>) => Array.from(a).map((v) => Math.round(v * 1e5) / 1e5);
     const T = await part.getField("T");
     assert.deepEqual(Array.from(T.values), [573.15, 573.15]);
     assert.deepEqual(Array.from(T.patchValues![0]!), [600]);
     assert.equal(T.patchValues![1], null); // zeroGradient: owner cell value applies
 
     const U = await part.getField("U");
-    assert.deepEqual(Array.from(U.values), [1, 0, 0, 2, 0.5, 0]);
-    assert.deepEqual(Array.from(U.patchValues![1]!), [2, 0.5, 0]);
+    assert.deepEqual(round(U.values), [1, 0, 0, 2, 0.5, 0]);
+    assert.deepEqual(round(U.patchValues![1]!), [2, 0.5, 0]);
     assert.equal(U.patchValues![3], null); // empty
 
     // Surface coverage: internal value 0, the values live on the wall patch.
     const H = await part.getField("H(s)");
     assert.deepEqual(Array.from(H.values), [0, 0]);
-    assert.deepEqual(Array.from(H.patchValues![2]!), [0.1, 0.2, 0.3, 0.4]);
+    assert.deepEqual(round(H.patchValues![2]!), [0.1, 0.2, 0.3, 0.4]);
   });
 }
 

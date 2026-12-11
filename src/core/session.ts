@@ -45,6 +45,10 @@ export class ViewerSession {
           });
           break;
         case "requestStep":
+          if (msg.resend) {
+            this.meshIds.clear();
+            this.lastMeshByPart.clear();
+          }
           await this.sendStep(msg.index);
           break;
         case "requestField":

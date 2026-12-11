@@ -52,6 +52,16 @@ test(".pvd collections", async () => {
   assert.equal(s0.parts[0].name, s1.parts[0].name);
 });
 
+test(".series files (ParaView file series)", async () => {
+  const dir = tempDir("cfdv-json-");
+  copyFileSync(join(VTK, "mixed_ascii.vtu"), join(dir, "a.vtu"));
+  copyFileSync(join(VTK, "mixed_binary_u32.vtu"), join(dir, "b.vtu"));
+  writeFileSync(join(dir, "run.vtu.series"), JSON.stringify({ "file-series-version": "1.0", files: [{ name: "b.vtu", time: 2 }, { name: "a.vtu", time: 1 }] }));
+  const ds = await openDataset(join(dir, "run.vtu.series"));
+  assert.deepEqual(ds.steps.map((s) => s.time), [1, 2]);
+  assert.equal((await ds.loadStep(1)).parts[0].mesh.nCells, 9);
+});
+
 test(".vtm multiblock files become one part per block", async () => {
   const dir = tempDir("cfdv-vtm-");
   copyFileSync(join(VTK, "mixed_ascii.vtu"), join(dir, "internal.vtu"));

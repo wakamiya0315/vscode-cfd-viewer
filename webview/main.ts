@@ -27,6 +27,14 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...
 }
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
+function fmtTick(v: number): string {
+  if (!Number.isFinite(v)) return String(v);
+  if (v === 0) return "0";
+  const a = Math.abs(v);
+  if (a < 1e-3 || a >= 1e5) return v.toExponential(2).replace(/\.?0+e/, "e");
+  return Number(v.toPrecision(4)).toString();
+}
+
 function fmt(v: number): string {
   if (!Number.isFinite(v)) return String(v);
   if (v === 0) return "0";
@@ -213,6 +221,16 @@ function checkbox(id: string, label: string, checked: boolean): HTMLElement {
 }
 
 const view = new View3D($("viewport"));
+
+// Report script errors to the extension's output channel and on screen.
+window.addEventListener("error", (e) => {
+  post({ type: "log", message: `webview error: ${e.message} (${e.filename}:${e.lineno})` });
+  showError(`Viewer error: ${e.message}`);
+});
+window.addEventListener("unhandledrejection", (e) => {
+  post({ type: "log", message: `webview error: ${String(e.reason)}` });
+  showError(`Viewer error: ${String(e.reason)}`);
+});
 view.onAfterRender = () => drawLegend();
 
 // Materials -----------------------------------------------------------------------------------
@@ -225,13 +243,14 @@ const surfMat = new THREE.MeshPhongMaterial({
   shininess: 12,
   specular: new THREE.Color(0x111111),
   polygonOffset: true,
-  polygonOffsetFactor: 1,
-  polygonOffsetUnits: 1,
+  polygonOffsetFactor: 2,
+  polygonOffsetUnits: 2,
 });
-// Surface-only parts (e.g. catalyst surfaces) are drawn in front of coincident volume faces.
+// Surface-only parts (e.g. catalyst surfaces) are pushed back less, so they show in front of coincident
+// volume faces, while edges (no offset) stay in front of both.
 const overlayMat = surfMat.clone();
-overlayMat.polygonOffsetFactor = -1;
-overlayMat.polygonOffsetUnits = -1;
+overlayMat.polygonOffsetFactor = 1;
+overlayMat.polygonOffsetUnits = 1;
 const sliceMat = surfMat.clone();
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.45 });
 const sliceEdgeMat = edgeMat.clone();
@@ -306,7 +325,13 @@ function requestStep(index: number): void {
 }
 
 function onStep(index: number, payloads: PartPayload[], warnings: string[]): void {
+  // Keep every mesh that arrives, even for a superseded request: the host will refer to it by id later.
+  for (const p of payloads) if (typeof p.mesh !== "number") state.meshCache.set(p.mesh.id, p.mesh);
   if (index !== state.requestedStep) return;
+  if (payloads.some((p) => typeof p.mesh === "number" && !state.meshCache.has(p.mesh))) {
+    post({ type: "requestStep", index, resend: true });
+    return;
+  }
   hideError();
   state.stepIndex = index;
   state.warnings = warnings;
@@ -314,12 +339,7 @@ function onStep(index: number, payloads: PartPayload[], warnings: string[]): voi
   const next: PartView[] = [];
   const fresh: PartView[] = [];
   for (const p of payloads) {
-    const mesh = typeof p.mesh === "number" ? state.meshCache.get(p.mesh) : p.mesh;
-    if (!mesh) {
-      showError(`Internal error: mesh ${String(p.mesh)} is not available.`);
-      continue;
-    }
-    state.meshCache.set(mesh.id, mesh);
+    const mesh = typeof p.mesh === "number" ? state.meshCache.get(p.mesh)! : p.mesh;
     const prev = old.get(p.name);
     if (prev && prev.meshId === mesh.id) {
       prev.fields = p.fields;
@@ -452,16 +472,37 @@ function updateBounds(): void {
   if (Number.isFinite(lo[0])) box.set(new THREE.Vector3(lo[0], lo[1], lo[2]), new THREE.Vector3(hi[0], hi[1], hi[2]));
   view.setBounds(box);
   dataBox.copy(box);
-  // Thin axis: 2D cases (one cell thick) are looked at along it.
-  const size = box.getSize(new THREE.Vector3());
-  const dims = [size.x, size.y, size.z];
-  const max = Math.max(...dims);
-  const min = Math.min(...dims);
-  state.thinAxis = max > 0 && min < 0.05 * max ? dims.indexOf(min) : null;
+  // Thin axis: 2D cases are looked at along it. OpenFOAM 2D and axisymmetric cases are recognised by their
+  // empty / wedge patches, other data by an extent below 10 % of the largest one.
+  state.thinAxis = emptyPatchAxis();
+  if (state.thinAxis === null) {
+    const size = box.getSize(new THREE.Vector3());
+    const dims = [size.x, size.y, size.z];
+    const max = Math.max(...dims);
+    const min = Math.min(...dims);
+    state.thinAxis = max > 0 && min < 0.1 * max ? dims.indexOf(min) : null;
+  }
   updateSlicePlane();
 }
 
 const dataBox = new THREE.Box3();
+
+/** Dominant normal axis of the first face of an empty or wedge patch, if any. */
+function emptyPatchAxis(): number | null {
+  for (const p of state.parts)
+    for (const pt of p.mesh.patches) {
+      if ((pt.type !== "empty" && pt.type !== "wedge") || pt.faces.length === 0) continue;
+      const f = pt.faces[0];
+      const { faceOffsets: fo, faceVerts: fv, points: P } = p.mesh;
+      if (fo[f + 1] - fo[f] < 3) continue;
+      const [a, b, c] = [fv[fo[f]], fv[fo[f] + 1], fv[fo[f] + 2]];
+      const u = [P[b * 3] - P[a * 3], P[b * 3 + 1] - P[a * 3 + 1], P[b * 3 + 2] - P[a * 3 + 2]];
+      const w = [P[c * 3] - P[a * 3], P[c * 3 + 1] - P[a * 3 + 1], P[c * 3 + 2] - P[a * 3 + 2]];
+      const n = [Math.abs(u[1] * w[2] - u[2] * w[1]), Math.abs(u[2] * w[0] - u[0] * w[2]), Math.abs(u[0] * w[1] - u[1] * w[0])];
+      return n.indexOf(Math.max(...n));
+    }
+  return null;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Fields
@@ -990,11 +1031,12 @@ function paintLegend(ctx: CanvasRenderingContext2D, width: number, height: numbe
   ctx.fillText(legendTitle(), width / 2, y0 - 5 * scale);
   ctx.textBaseline = "top";
   const [a, b, log] = effectiveRange();
-  for (let i = 0; i <= 4; i++) {
-    const t = i / 4;
+  const n = barW >= 330 * scale ? 4 : 2;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
     const v = log ? Math.pow(10, a + t * (b - a)) : a + t * (b - a);
-    ctx.textAlign = i === 0 ? "left" : i === 4 ? "right" : "center";
-    ctx.fillText(fmt(i === 0 && !log ? state.range[0] : i === 4 && !log ? state.range[1] : v), x0 + t * barW, y0 + barH + 4 * scale);
+    ctx.textAlign = i === 0 ? "left" : i === n ? "right" : "center";
+    ctx.fillText(fmtTick(i === 0 && !log ? state.range[0] : i === n && !log ? state.range[1] : v), x0 + t * barW, y0 + barH + 4 * scale);
   }
 }
 
@@ -1074,7 +1116,9 @@ function probe(x: number, y: number): void {
   const part = state.parts.find((p) => p.name === hit.object.userData.part)!;
   const tri = hit.faceIndex ?? 0;
   const o = part.mesh.origin;
-  const pos = [hit.point.x + o[0], hit.point.y + o[1], hit.point.z + o[2]];
+  // Coordinates are float32 relative to the origin: hide round-off below 1e-6 of the domain size.
+  const tiny = 1e-6 * dataBox.getSize(new THREE.Vector3()).length();
+  const pos = [hit.point.x + o[0], hit.point.y + o[1], hit.point.z + o[2]].map((c) => (Math.abs(c) < tiny ? 0 : c));
   const lines = [`<b>Probe</b> ${escapeHtml(part.name)}`, `at (${pos.map(fmt).join(", ")})`];
   const f = part.field;
   if (hit.object.userData.slice) {

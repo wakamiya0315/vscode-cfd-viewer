@@ -80,7 +80,8 @@ export type HostMessage =
 
 export type ViewMessage =
   | { type: "ready" }
-  | { type: "requestStep"; index: number }
+  /** resend: the webview lost meshes it was told to reuse; send them again. */
+  | { type: "requestStep"; index: number; resend?: boolean }
   | { type: "requestField"; step: number; part: number; name: string }
   | { type: "saveImage"; dataUrl: string; suggestedName: string }
   | { type: "reload" }

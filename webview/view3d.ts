@@ -30,6 +30,7 @@ export class View3D {
     this.renderer.setPixelRatio(window.devicePixelRatio || 1);
     this.renderer.localClippingEnabled = true;
     this.renderer.setClearColor(0x000000, 0);
+    this.renderer.domElement.classList.add("gl");
     container.appendChild(this.renderer.domElement);
     this.scene.add(this.root, this.ambient, this.perspective, this.ortho);
     this.perspective.add(this.headlight);

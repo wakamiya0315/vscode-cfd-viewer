@@ -5,16 +5,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
+
 export function tempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
+
+export interface CaseOptions {
+  binary?: boolean;
+  gzip?: boolean;
+  /** Binary files with 64-bit labels and 32-bit scalars. */
+  wide?: boolean;
+}
+
+let arch = '"LSB;label=32;scalar=64"';
 
 function header(cls: string, object: string, binary: boolean): string {
   return `FoamFile
 {
     version     2.0;
     format      ${binary ? "binary" : "ascii"};
-    ${binary ? 'arch        "LSB;label=32;scalar=64";' : ""}
+    ${binary ? `arch        ${arch};` : ""}
     class       ${cls};
     object      ${object};
 }
@@ -25,10 +35,12 @@ function header(cls: string, object: string, binary: boolean): string {
 }
 
 function f64(values: number[]): Buffer {
-  return Buffer.from(new Float64Array(values).buffer);
+  return arch.includes("scalar=32") ? Buffer.from(new Float32Array(values).buffer) : Buffer.from(new Float64Array(values).buffer);
 }
 function i32(values: number[]): Buffer {
-  return Buffer.from(new Int32Array(values).buffer);
+  return arch.includes("label=64")
+    ? Buffer.from(new BigInt64Array(values.map((v) => BigInt(v))).buffer)
+    : Buffer.from(new Int32Array(values).buffer);
 }
 
 function list(values: number[], ncomp: number, kind: "scalar" | "label", binary: boolean): Buffer {
@@ -46,7 +58,8 @@ function list(values: number[], ncomp: number, kind: "scalar" | "label", binary:
  * Two hexahedral cells along x: cell 0 in [0,1], cell 1 in [1,2] (y, z in [0,1]).
  * Patches: inlet (x=0), outlet (x=2), walls (y=0, y=1: 4 faces), frontAndBack (z=0, z=1: 4 faces, empty).
  */
-export function writeTwoCellCase(root: string, opts: { binary?: boolean; gzip?: boolean } = {}): void {
+export function writeTwoCellCase(root: string, opts: CaseOptions = {}): void {
+  arch = opts.wide ? '"LSB;label=64;scalar=32"' : '"LSB;label=32;scalar=64"';
   const binary = !!opts.binary;
   const pm = join(root, "constant", "polyMesh");
   mkdirSync(pm, { recursive: true });
@@ -145,7 +158,8 @@ export function writeTwoCellCase(root: string, opts: { binary?: boolean; gzip?: 
 }
 
 /** Writes fields T (uniform), U (nonuniform vector), H(s) (patch-only values) into root/time. */
-export function writeFields(root: string, time: string, opts: { binary?: boolean; gzip?: boolean } = {}): void {
+export function writeFields(root: string, time: string, opts: CaseOptions = {}): void {
+  arch = opts.wide ? '"LSB;label=64;scalar=32"' : '"LSB;label=32;scalar=64"';
   const binary = !!opts.binary;
   const dir = join(root, time);
   mkdirSync(join(dir, "uniform"), { recursive: true });
