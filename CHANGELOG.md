@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 (2026-12-12)
+
+- README images at twice the resolution.
+
 ## 0.1.2 (2026-12-11)
 
 - Shorter README with an Installation section; building and releasing moved to CONTRIBUTING.md.
