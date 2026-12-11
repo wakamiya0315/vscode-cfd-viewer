@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { existsSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { openDataset } from "./core/datasets";
@@ -8,6 +8,14 @@ import type { HostMessage, ViewMessage, ViewerSettings } from "./shared/protocol
 
 const VIEW_TYPE = "cfdViewer.viewer";
 let output: vscode.OutputChannel;
+/** Set by the automated VS Code check (scripts/vscode-smoke.mjs): log to a file and save images without a dialog. */
+const TEST_DIR = process.env.CFD_VIEWER_TEST_DIR;
+const panels = new Set<vscode.WebviewPanel>();
+
+function log(line: string): void {
+  output.appendLine(line);
+  if (TEST_DIR) appendFileSync(join(TEST_DIR, "log.txt"), line + "\n");
+}
 
 export function activate(context: vscode.ExtensionContext): void {
   output = vscode.window.createOutputChannel("CFD Viewer");
@@ -25,6 +33,9 @@ export function activate(context: vscode.ExtensionContext): void {
       const target = uri ?? vscode.window.activeTextEditor?.document.uri;
       if (!target) return vscode.commands.executeCommand("cfdViewer.openDialog");
       await openTarget(context, target);
+    }),
+    vscode.commands.registerCommand("cfdViewer._snapshotAll", () => {
+      for (const p of panels) void p.webview.postMessage({ type: "snapshot" } satisfies HostMessage);
     }),
     vscode.commands.registerCommand("cfdViewer.openDialog", async () => {
       const picked = await vscode.window.showOpenDialog({
@@ -87,7 +98,11 @@ async function attachViewer(context: vscode.ExtensionContext, panel: vscode.Webv
   panel.webview.html = webviewHtml(context, panel.webview);
   const post = (m: HostMessage) => void panel.webview.postMessage(m);
   const disposables: vscode.Disposable[] = [];
-  panel.onDidDispose(() => disposables.forEach((d) => d.dispose()));
+  panels.add(panel);
+  panel.onDidDispose(() => {
+    panels.delete(panel);
+    disposables.forEach((d) => d.dispose());
+  });
 
   let session: ViewerSession | null = null;
   const pending: ViewMessage[] = [];
@@ -105,16 +120,19 @@ async function attachViewer(context: vscode.ExtensionContext, panel: vscode.Webv
     session = new ViewerSession(dataset, {
       post,
       settings: readSettings,
-      log: (s) => output.appendLine(`[${dataset.title}] ${s}`),
+      log: (s) => log(`[${dataset.title}] ${s}`),
       saveImage: async (dataUrl, suggestedName) => {
-        const target = await vscode.window.showSaveDialog({
-          defaultUri: vscode.Uri.file(join(dataset.watchDir, suggestedName)),
-          filters: { "PNG image": ["png"] },
-        });
+        const target = TEST_DIR
+          ? vscode.Uri.file(join(TEST_DIR, suggestedName))
+          : await vscode.window.showSaveDialog({
+              defaultUri: vscode.Uri.file(join(dataset.watchDir, suggestedName)),
+              filters: { "PNG image": ["png"] },
+            });
         if (!target) return null;
         const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
         await writeFile(target.fsPath, Buffer.from(base64, "base64"));
-        void vscode.window.showInformationMessage(`Saved ${basename(target.fsPath)}`);
+        log(`[${dataset.title}] saved ${target.fsPath}`);
+        if (!TEST_DIR) void vscode.window.showInformationMessage(`Saved ${basename(target.fsPath)}`);
         return target.fsPath;
       },
     });
@@ -125,7 +143,7 @@ async function attachViewer(context: vscode.ExtensionContext, panel: vscode.Webv
     let timer: NodeJS.Timeout | undefined;
     const onChange = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => void session?.reload().catch((e) => output.appendLine(String(e))), 1500);
+      timer = setTimeout(() => void session?.reload().catch((e) => log(String(e))), 1500);
     };
     disposables.push(watcher, watcher.onDidCreate(onChange), watcher.onDidDelete(onChange), { dispose: () => clearTimeout(timer) });
     disposables.push(
@@ -135,7 +153,7 @@ async function attachViewer(context: vscode.ExtensionContext, panel: vscode.Webv
     );
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    output.appendLine(`Failed to open ${path}: ${message}`);
+    log(`Failed to open ${path}: ${message}`);
     // The webview shows the error once it is ready.
     const fail = (m: ViewMessage) => {
       if (m.type === "ready") post({ type: "error", message, context: "open" });

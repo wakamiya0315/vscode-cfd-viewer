@@ -76,7 +76,9 @@ export type HostMessage =
   | { type: "busy"; message: string | null }
   | { type: "error"; message: string; context?: string }
   | { type: "settings"; settings: ViewerSettings }
-  | { type: "imageSaved"; path: string };
+  | { type: "imageSaved"; path: string }
+  /** Save the current view (used by the automated VS Code check). */
+  | { type: "snapshot" };
 
 export type ViewMessage =
   | { type: "ready" }

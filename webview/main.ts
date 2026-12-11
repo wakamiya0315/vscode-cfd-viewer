@@ -232,6 +232,15 @@ window.addEventListener("unhandledrejection", (e) => {
   showError(`Viewer error: ${String(e.reason)}`);
 });
 view.onAfterRender = () => drawLegend();
+// The clipped half is always the one on the camera's side of the slice, so the cut stays visible.
+view.onBeforeRender = (camera) => {
+  if (!(state.slice.on && state.slice.clip)) return;
+  const axis = state.slice.axis;
+  const d = sliceOffset();
+  const side = camera.position.getComponent(axis) >= d ? 1 : -1;
+  clipPlane.normal.set(0, 0, 0).setComponent(axis, -side);
+  clipPlane.constant = side * d;
+};
 
 // Materials -----------------------------------------------------------------------------------
 
@@ -299,6 +308,9 @@ window.addEventListener("message", (e: MessageEvent<HostMessage>) => {
       applySettings(m.settings);
       break;
     case "imageSaved":
+      break;
+    case "snapshot":
+      saveImage();
       break;
   }
 });
@@ -377,6 +389,10 @@ function onStep(index: number, payloads: PartPayload[], warnings: string[]): voi
   updateInfo();
   updateTimebar();
   view.requestRender();
+  post({
+    type: "log",
+    message: `showing step ${index + 1}/${state.steps.length}: ${state.parts.map((p) => `${p.name} (${p.mesh.nCells} cells, ${p.patches.length} patches)`).join(", ")}`,
+  });
 }
 
 function onField(m: Extract<HostMessage, { type: "field" }>): void {
@@ -799,7 +815,9 @@ function updateSlicePlane(): void {
   clipPlane.normal.copy(n).negate();
   clipPlane.constant = d;
   const origin = state.parts[0]?.mesh.origin ?? [0, 0, 0];
-  $("slicePosLabel").textContent = `${"XYZ"[axis]} = ${fmt(d + origin[axis])}`;
+  const value = d + origin[axis];
+  const tiny = 1e-6 * (dataBox.max.getComponent(axis) - dataBox.min.getComponent(axis));
+  $("slicePosLabel").textContent = `${"XYZ"[axis]} = ${fmt(Math.abs(value) < tiny ? 0 : value)}`;
 }
 
 function rebuildSlices(): void {

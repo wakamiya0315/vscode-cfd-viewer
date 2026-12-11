@@ -15,14 +15,17 @@ export class View3D {
   private ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
   camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = this.perspective;
   private controls: TrackballControls;
-  private headlight = new THREE.DirectionalLight(0xffffff, 0.55);
-  private ambient = new THREE.AmbientLight(0xffffff, 0.62);
+  // three.js lights carry a 1/π in the Lambert term: these intensities make a face that looks at the camera
+  // show (almost) its true color-map color, and faces at an angle darker.
+  private headlight = new THREE.DirectionalLight(0xffffff, 0.5 * Math.PI);
+  private ambient = new THREE.AmbientLight(0xffffff, 0.55 * Math.PI);
   private triadScene = new THREE.Scene();
   private triadCamera = new THREE.OrthographicCamera(-1.6, 1.6, 1.6, -1.6, 0.1, 10);
   private dirty = true;
   private center = new THREE.Vector3();
   private radius = 1;
   onAfterRender: (() => void) | null = null;
+  onBeforeRender: ((camera: THREE.Camera) => void) | null = null;
 
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false });
@@ -34,7 +37,7 @@ export class View3D {
     container.appendChild(this.renderer.domElement);
     this.scene.add(this.root, this.ambient, this.perspective, this.ortho);
     this.perspective.add(this.headlight);
-    this.headlight.position.set(0.3, 0.4, 1);
+    this.headlight.position.set(0.15, 0.2, 1);
     this.controls = this.makeControls();
     this.buildTriad();
     new ResizeObserver(() => this.resize()).observe(container);
@@ -99,8 +102,8 @@ export class View3D {
   private orthoHalfHeight = 1;
 
   setLighting(on: boolean): void {
-    this.ambient.intensity = on ? 0.62 : 1.0;
-    this.headlight.intensity = on ? 0.55 : 0;
+    this.ambient.intensity = (on ? 0.55 : 1.0) * Math.PI;
+    this.headlight.intensity = on ? 0.5 * Math.PI : 0;
     this.dirty = true;
   }
 
@@ -173,6 +176,7 @@ export class View3D {
       this.camera.far = far;
       this.camera.updateProjectionMatrix();
     }
+    this.onBeforeRender?.(this.camera);
     const r = this.renderer;
     const w = r.domElement.width;
     const h = r.domElement.height;

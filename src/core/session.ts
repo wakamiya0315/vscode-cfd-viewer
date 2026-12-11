@@ -79,7 +79,10 @@ export class ViewerSession {
   async reload(): Promise<void> {
     const changed = await this.dataset.refresh();
     this.loaded = null;
-    if (changed) this.host.post({ type: "steps", steps: this.dataset.steps });
+    if (changed) {
+      this.host.log?.(`time steps: ${this.dataset.steps.length}`);
+      this.host.post({ type: "steps", steps: this.dataset.steps });
+    }
   }
 
   private getStep(index: number): Promise<LoadedStep> {

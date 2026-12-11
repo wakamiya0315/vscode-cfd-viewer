@@ -44,6 +44,17 @@ if (!production) {
   });
 }
 
+if (args.has("--vscode-tests")) {
+  configs.push({
+    ...common,
+    entryPoints: ["test-vscode/index.ts"],
+    outfile: "out/test-vscode/index.js",
+    platform: "node",
+    format: "cjs",
+    external: ["vscode"],
+  });
+}
+
 if (args.has("--tests")) {
   const tests = readdirSync("test").filter((f) => f.endsWith(".test.ts"));
   configs.push({

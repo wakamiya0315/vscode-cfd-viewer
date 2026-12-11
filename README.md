@@ -6,6 +6,8 @@ works for any solver that writes VTK or OpenFOAM files.
 
 > **Status:** early preview (v0.0.1). The basics of a CFD viewer are in place; see the [roadmap](#roadmap) for what comes next.
 
+![CFD Viewer showing a cutaway of a 65k-cell reactor mesh with four catalyst spheres](docs/images/mesh-slice.jpg)
+
 ## Features
 
 - **Open with a click**: `.vtu` `.vtp` `.vts` `.vtr` `.vti` `.vtm` `.pvd` `.vtk` `.series` `.foam` files open in the viewer.
@@ -25,13 +27,14 @@ works for any solver that writes VTK or OpenFOAM files.
   appear by themselves.
 - **Probe**: click the surface or the slice to read the position, face, cell and value.
 - **Save PNG** of the view, including the color legend.
-- **Remote**: runs where the files are, so it works over Remote-SSH, WSL and dev containers.
+- **Remote**: the extension runs on the machine that holds the files (a workspace extension), so it is meant to work
+  over Remote-SSH, WSL and dev containers (not tested yet).
 
 ## Supported data
 
 | Format | Details |
 |---|---|
-| OpenFOAM | Reconstructed cases: `constant/polyMesh` and time folders; ASCII and binary; `.gz` files; 32/64-bit labels and scalars; moving meshes with `<time>/polyMesh`. `vol*Field` (scalar, vector, tensors). Cases with a mesh but no time folders open as a mesh. |
+| OpenFOAM | Reconstructed cases: `constant/polyMesh` and time folders; ASCII and binary; `.gz` files; 32/64-bit labels and scalars. `vol*Field` (scalar, vector, tensors). Cases with a mesh but no time folders open as a mesh. |
 | VTK XML | `.vtu` `.vtp` `.vts` `.vtr` `.vti`: ascii, inline binary, appended (raw or base64), zlib compression, UInt32/UInt64 headers, little- and big-endian, several pieces, polyhedral cells (both the VTK < 9.4 and ≥ 9.4 layouts). |
 | Collections | `.pvd` (time steps and parts), `.vtm` multiblock (one part per block), `.series` (ParaView file series), numbered files in one folder. |
 | Legacy VTK | `.vtk` ASCII and BINARY up to version 5.1: unstructured grid, poly data, structured points, structured grid, rectilinear grid. |
@@ -44,6 +47,8 @@ Lagrangian data, LZ4/LZMA-compressed VTK files. Higher-order VTK cells are drawn
 cells are not drawn.
 
 ## pycatalyticFoam results
+
+![H2O mass fraction (log scale) in a pycatalyticFoam channel run with a catalytic top wall](docs/images/channel-h2o.jpg)
 
 | pycatalyticFoam output | How to open it |
 |---|---|
@@ -95,8 +100,13 @@ npm test             # reader tests (VTK files written by VTK itself, synthetic 
 npm run package      # builds cfd-viewer-<version>.vsix
 ```
 
-Press F5 in VS Code to start an Extension Development Host. `node scripts/inspect.mjs <file or case>` prints what the
-readers see. `npm run preview` serves the webview in a normal browser at `http://localhost:5178/?path=<file or case>`.
+Press F5 in VS Code to start an Extension Development Host. Other tools:
+
+- `node scripts/inspect.mjs <file or case>` prints what the readers see.
+- `npm run preview` serves the webview in a normal browser at `http://localhost:5178/?path=<file or case>`.
+- `node scripts/vscode-smoke.mjs <out dir> <file or case>...` opens the data in a separate VS Code instance (throwaway
+  profile) and saves a screenshot of each through the extension.
+- `test/fixtures/make_fixtures.py` (needs `pyvista`) rewrites the VTK test files and the values VTK reads from them.
 
 ## License
 
