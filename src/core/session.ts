@@ -4,15 +4,19 @@
 import type { FieldData, Mesh } from "./mesh";
 import { meshBounds } from "./mesh";
 import { openDataset, type Dataset, type LoadedStep } from "./datasets";
+import { writeCsv } from "./csv";
 import type { HostMessage, MeshPayload, PartPayload, ViewMessage, ViewerSettings } from "../shared/protocol";
 
 export { openDataset };
+export { writeStream } from "./csv";
 export type { Dataset };
 
 export interface SessionHost {
   post(message: HostMessage): void;
   settings(): ViewerSettings;
   saveImage?(dataUrl: string, suggestedName: string): Promise<string | null>;
+  /** Asks where to save a CSV file and lets `fill` write it; returns the path, or null when cancelled. */
+  saveCsv?(suggestedName: string, fill: (write: (chunk: string) => Promise<void> | void) => Promise<number>): Promise<string | null>;
   log?(message: string): void;
 }
 
@@ -60,6 +64,15 @@ export class ViewerSession {
         case "saveImage": {
           if (!this.host.saveImage) break;
           const path = await this.host.saveImage(msg.dataUrl, msg.suggestedName);
+          if (path) this.host.post({ type: "imageSaved", path });
+          break;
+        }
+        case "exportCsv": {
+          if (!this.host.saveCsv) break;
+          const step = await this.getStep(msg.step);
+          const path = await this.host.saveCsv(msg.suggestedName, (write) =>
+            writeCsv(step, { scope: msg.scope, fields: msg.fields, shown: msg.shown, slice: msg.slice }, write),
+          );
           if (path) this.host.post({ type: "imageSaved", path });
           break;
         }

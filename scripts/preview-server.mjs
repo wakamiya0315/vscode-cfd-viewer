@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
-const { openDataset, ViewerSession } = require(join(root, "out", "session.js"));
+const { openDataset, ViewerSession, writeStream } = require(join(root, "out", "session.js"));
 
 const args = process.argv.slice(2);
 const opt = (name, def) => {
@@ -97,6 +97,13 @@ const server = createServer(async (req, res) => {
             const file = join(shots, url.searchParams.get("shot") || name);
             writeFileSync(file, Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64"));
             console.log(`saved ${file}`);
+            return file;
+          },
+          saveCsv: async (name, fill) => {
+            mkdirSync(shots, { recursive: true });
+            const file = join(shots, name);
+            const rows = await writeStream(file, fill);
+            console.log(`saved ${file} (${rows} rows)`);
             return file;
           },
         });

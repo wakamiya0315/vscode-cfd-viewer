@@ -61,12 +61,174 @@ function stripComments(s: string): string {
 
 const WS = new Set([32, 9, 10, 13, 12]);
 
+// Exact powers of ten (10^22 is the largest exactly representable one).
+const POW10 = Array.from({ length: 23 }, (_, i) => 10 ** i);
+const isSep = (c: number) => c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 40 || c === 41;
+
+/**
+ * Reads numbers straight from the bytes of a file (latin1 = bytes), without turning the whole file into a string:
+ * large meshes have files of hundreds of megabytes.
+ */
+export class ByteReader {
+  /** Open parentheses minus closed ones passed while skipping (vector brackets inside a list). */
+  depth = 0;
+  constructor(
+    readonly b: Uint8Array,
+    public i: number,
+  ) {}
+
+  /** Skips whitespace and comments. */
+  skipWs(): void {
+    const b = this.b;
+    const n = b.length;
+    for (;;) {
+      while (this.i < n && WS.has(b[this.i])) this.i++;
+      if (b[this.i] === 47 && b[this.i + 1] === 47) {
+        while (this.i < n && b[this.i] !== 10) this.i++;
+      } else if (b[this.i] === 47 && b[this.i + 1] === 42) {
+        this.i += 2;
+        while (this.i < n && !(b[this.i] === 42 && b[this.i + 1] === 47)) this.i++;
+        this.i += 2;
+      } else return;
+    }
+  }
+
+  /** Skips whitespace and parentheses (the brackets of vectors inside a list). */
+  private skipSep(): void {
+    const b = this.b;
+    while (this.i < b.length && isSep(b[this.i])) {
+      if (b[this.i] === 40) this.depth++;
+      else if (b[this.i] === 41) this.depth--;
+      this.i++;
+    }
+  }
+
+  /** Non-negative or negative integer. */
+  int(): number {
+    this.skipSep();
+    const b = this.b;
+    let neg = false;
+    if (b[this.i] === 45) {
+      neg = true;
+      this.i++;
+    }
+    let v = 0;
+    const s = this.i;
+    while (this.i < b.length && b[this.i] >= 48 && b[this.i] <= 57) v = v * 10 + (b[this.i++] - 48);
+    if (this.i === s) throw new Error(`Malformed integer near byte ${this.i}.`);
+    return neg ? -v : v;
+  }
+
+  /** Decimal number, exact (correctly rounded); nan and inf as in OpenFOAM. */
+  number(): number {
+    this.skipSep();
+    const b = this.b;
+    const n = b.length;
+    const s = this.i;
+    let i = s;
+    let neg = false;
+    if (b[i] === 45) {
+      neg = true;
+      i++;
+    } else if (b[i] === 43) i++;
+    let mant = 0;
+    let digits = 0;
+    let exp = 0;
+    let any = false;
+    let exact = true;
+    while (i < n && b[i] >= 48 && b[i] <= 57) {
+      if (digits < 15) {
+        mant = mant * 10 + (b[i] - 48);
+        if (mant > 0) digits++;
+      } else {
+        exp++;
+        exact = false;
+      }
+      i++;
+      any = true;
+    }
+    if (b[i] === 46) {
+      i++;
+      while (i < n && b[i] >= 48 && b[i] <= 57) {
+        if (digits < 15) {
+          mant = mant * 10 + (b[i] - 48);
+          if (mant > 0) digits++;
+          exp--;
+        } else exact = false;
+        i++;
+        any = true;
+      }
+    }
+    if (any && (b[i] === 101 || b[i] === 69)) {
+      i++;
+      let eneg = false;
+      if (b[i] === 45) {
+        eneg = true;
+        i++;
+      } else if (b[i] === 43) i++;
+      let e = 0;
+      while (i < n && b[i] >= 48 && b[i] <= 57) e = e * 10 + (b[i++] - 48);
+      exp += eneg ? -e : e;
+    }
+    if (!any || (i < n && !isSep(b[i]) && b[i] !== 59)) {
+      // nan, inf or an unusual token: read it as text.
+      let e = s;
+      while (e < n && !isSep(b[e]) && b[e] !== 59) e++;
+      this.i = e;
+      if (e === s) throw new Error(`Unexpected end of list near byte ${s}.`);
+      return toNumber(Buffer.from(b.buffer, b.byteOffset + s, e - s).toString("latin1"));
+    }
+    this.i = i;
+    if (!exact || exp > 22 || exp < -22) return Number(Buffer.from(b.buffer, b.byteOffset + s, i - s).toString("latin1"));
+    const v = exp >= 0 ? mant * POW10[exp] : mant / POW10[-exp];
+    return neg ? -v : v;
+  }
+}
+
+/**
+ * A list `N(...)` of `ncomp`-component values read from the bytes (ASCII or binary). Returns null for other forms
+ * (uniform `N{v}` or unsized lists), which the token scanner handles.
+ */
+function byteList(buf: Buffer, header: FoamHeader, ncomp: number, kind: "scalar" | "label"): Float64Array | Int32Array | null {
+  const r = new ByteReader(buf, header.bodyStart);
+  r.skipWs();
+  if (!(buf[r.i] >= 48 && buf[r.i] <= 57)) return null;
+  const count = r.int();
+  r.skipWs();
+  if (buf[r.i] !== 40) return null;
+  r.i++;
+  const n = count * ncomp;
+  if (header.format === "binary") {
+    const size = kind === "label" ? header.labelSize : header.scalarSize;
+    const bytes = buf.subarray(r.i, r.i + n * size);
+    if (bytes.length < n * size) throw new Error("Unexpected end of file in binary data.");
+    if (kind === "label" && size === 4) {
+      const copy = new Uint8Array(bytes.length);
+      copy.set(bytes);
+      return new Int32Array(copy.buffer);
+    }
+    return decodeBinary(bytes, kind, size);
+  }
+  if (kind === "label") {
+    const out = new Int32Array(n);
+    for (let k = 0; k < n; k++) out[k] = r.int();
+    return out;
+  }
+  const out = new Float64Array(n);
+  for (let k = 0; k < n; k++) out[k] = r.number();
+  return out;
+}
+
 export class FoamScanner {
   pos: number;
-  readonly text: string;
+  private str: string | null = null;
   constructor(readonly buf: Buffer, readonly header: FoamHeader) {
-    this.text = buf.toString("latin1");
     this.pos = header.bodyStart;
+  }
+
+  /** The file as text (made on first use). */
+  get text(): string {
+    return (this.str ??= this.buf.toString("latin1"));
   }
 
   skipWs(): void {
@@ -148,31 +310,18 @@ export class FoamScanner {
   /** Reads `count` numbers, ignoring parentheses (for nested vectors); positioned after the opening "(". */
   asciiNumbers(count: number): Float64Array {
     const out = new Float64Array(count);
-    const t = this.text;
-    const n = t.length;
-    let i = this.pos;
-    let depth = 1;
-    for (let k = 0; k < count; k++) {
-      let c = t.charCodeAt(i);
-      while (i < n && (WS.has(c) || c === 40 || c === 41)) {
-        if (c === 40) depth++;
-        else if (c === 41) depth--;
-        c = t.charCodeAt(++i);
-      }
-      if (i >= n) throw new Error("Unexpected end of file in a list.");
-      const s = i;
-      while (i < n) {
-        c = t.charCodeAt(i);
-        if (WS.has(c) || c === 40 || c === 41) break;
-        i++;
-      }
-      out[k] = toNumber(t.slice(s, i));
-    }
-    // Skip to the closing parenthesis of the list.
-    while (i < n && depth > 0) {
-      const c = t.charCodeAt(i++);
+    const r = new ByteReader(this.buf, this.pos);
+    for (let k = 0; k < count; k++) out[k] = r.number();
+    // Skip to the closing parenthesis of the list, past the closing bracket of the last vector.
+    const b = this.buf;
+    let i = r.i;
+    let depth = 1 + r.depth;
+    while (i < b.length && depth > 0) {
+      const c = b[i];
       if (c === 40) depth++;
       else if (c === 41) depth--;
+      else if (!WS.has(c)) break;
+      i++;
     }
     this.pos = i;
     return out;
@@ -266,14 +415,18 @@ function decodeBinary(bytes: Buffer, kind: "scalar" | "label", size: number): Fl
 
 export async function readPoints(path: string): Promise<Float64Array> {
   const buf = await readFoamBuffer(path);
-  const sc = new FoamScanner(buf, parseHeader(buf.toString("latin1", 0, 4096)));
-  return sc.list(3, "scalar");
+  const header = parseHeader(buf.toString("latin1", 0, 4096));
+  const fast = byteList(buf, header, 3, "scalar");
+  if (fast) return fast instanceof Float64Array ? fast : Float64Array.from(fast);
+  return new FoamScanner(buf, header).list(3, "scalar");
 }
 
 export async function readLabels(path: string): Promise<Int32Array> {
   const buf = await readFoamBuffer(path);
-  const sc = new FoamScanner(buf, parseHeader(buf.toString("latin1", 0, 4096)));
-  return Int32Array.from(sc.list(1, "label"));
+  const header = parseHeader(buf.toString("latin1", 0, 4096));
+  const fast = byteList(buf, header, 1, "label");
+  if (fast) return fast instanceof Int32Array ? fast : Int32Array.from(fast);
+  return Int32Array.from(new FoamScanner(buf, header).list(1, "label"));
 }
 
 export async function readFaces(path: string): Promise<{ offsets: Int32Array; verts: Int32Array }> {
@@ -285,48 +438,44 @@ export async function readFaces(path: string): Promise<{ offsets: Int32Array; ve
     const verts = Int32Array.from(sc.list(1, "label"));
     return { offsets, verts };
   }
-  // ASCII faceList: N ( k(a b c ...) ... )
-  const countTok = sc.next();
+  // ASCII faceList: N ( k(a b c ...) ... ), read from the bytes into growing typed arrays.
+  const r = new ByteReader(buf, header.bodyStart);
+  r.skipWs();
   let count = -1;
-  if (/^\d+$/.test(countTok)) {
-    count = Number(countTok);
-    sc.expect("(");
-  } else if (countTok !== "(") throw new Error(`Unexpected token "${countTok}" in faces.`);
-  const offsets: number[] = [0];
-  const verts: number[] = [];
-  const t = sc.text;
-  let i = sc.pos;
-  const n = t.length;
-  const readInt = (): number => {
-    let c = t.charCodeAt(i);
-    while (i < n && WS.has(c)) c = t.charCodeAt(++i);
-    let v = 0;
-    let any = false;
-    while (i < n) {
-      c = t.charCodeAt(i);
-      if (c < 48 || c > 57) break;
-      v = v * 10 + (c - 48);
-      i++;
-      any = true;
-    }
-    if (!any) throw new Error(`Malformed face list near position ${i}.`);
-    return v;
-  };
-  const skipTo = (ch: number) => {
-    while (i < n && t.charCodeAt(i) !== ch) i++;
-    i++;
-  };
-  for (let f = 0; count < 0 || f < count; f++) {
-    let c = t.charCodeAt(i);
-    while (i < n && WS.has(c)) c = t.charCodeAt(++i);
-    if (c === 41 /* ) */) break;
-    const k = readInt();
-    skipTo(40); // (
-    for (let j = 0; j < k; j++) verts.push(readInt());
-    skipTo(41); // )
-    offsets.push(verts.length);
+  if (buf[r.i] >= 48 && buf[r.i] <= 57) {
+    count = r.int();
+    r.skipWs();
   }
-  return { offsets: Int32Array.from(offsets), verts: Int32Array.from(verts) };
+  if (buf[r.i] !== 40) throw new Error(`Unexpected text in faces near byte ${r.i}.`);
+  r.i++;
+  let offsets = new Int32Array(Math.max(count, 1024) + 1);
+  let verts = new Int32Array(Math.max(count, 1024) * 4);
+  let nv = 0;
+  let f = 0;
+  for (; count < 0 || f < count; f++) {
+    r.skipWs();
+    if (buf[r.i] === 41 /* ) */ || r.i >= buf.length) break;
+    const k = r.int();
+    r.skipWs();
+    if (buf[r.i] !== 40) throw new Error(`Malformed face list near byte ${r.i}.`);
+    r.i++;
+    if (nv + k > verts.length) {
+      const grown = new Int32Array(Math.max(verts.length * 1.5, nv + k) | 0);
+      grown.set(verts.subarray(0, nv));
+      verts = grown;
+    }
+    for (let j = 0; j < k; j++) verts[nv++] = r.int();
+    r.skipWs();
+    if (buf[r.i] !== 41) throw new Error(`Malformed face list near byte ${r.i}.`);
+    r.i++;
+    if (f + 1 >= offsets.length) {
+      const grown = new Int32Array(offsets.length * 2);
+      grown.set(offsets);
+      offsets = grown;
+    }
+    offsets[f + 1] = nv;
+  }
+  return { offsets: offsets.slice(0, f + 1), verts: verts.slice(0, nv) };
 }
 
 export interface BoundaryPatch {

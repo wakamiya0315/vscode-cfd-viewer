@@ -4,7 +4,7 @@ View CFD results and meshes in 3D inside VS Code. It opens VTK and OpenFOAM data
 It is developed alongside [pycatalyticFoam](https://github.com/wakamiya0315/pycatalyticFoam) (catalytic reacting flows) and
 works for any solver that writes VTK or OpenFOAM files.
 
-> **Status:** early preview (v0.0.3). The basics of a CFD viewer are in place.
+> **Status:** early preview (v0.1.0). The basics of a CFD viewer are in place.
 
 ![CFD Viewer showing a cutaway of a 65k-cell reactor mesh with four catalyst spheres](docs/images/mesh-slice.jpg)
 
@@ -24,11 +24,17 @@ works for any solver that writes VTK or OpenFOAM files.
 - **Mesh display**: surface, surface with edges, or wireframe. Edges are the real polygon edges of the cells
   (no triangulation diagonals).
 - **Slice**: a plane normal to X, Y or Z cuts all volume cells; the boundary surface can be clipped at the plane to look inside.
+- **Vectors**: arrows of a vector field such as `U` (on the slice in 3D, in every cell in 2D), and streamlines started
+  from the inflow boundary or from the slice plane. Streamlines follow the flow cell by cell, also on polyhedral and
+  tetrahedral meshes. Both are white or black so that they stand out, or colored like the surfaces.
 - **Time steps**: OpenFOAM time folders, numbered VTK files (`cells_0.5.vtu`, `cells_1.vtu`, ...), `.pvd` and `.series`
   collections. Step with the slider, the buttons, or the ←/→ keys, or play them. Time steps that a running solver writes
   appear by themselves.
 - **Probe**: click the surface or the slice to read the position, face, cell and value.
-- **Save PNG** of the view, including the color legend.
+- **Export**: save the view as PNG (at the screen resolution or 2× / 4×, optionally with a transparent background,
+  always with the color legend), copy it to the clipboard, or save the data of the time step as CSV: one row per cell,
+  per boundary face, or per cell on the slice, with the shown field or all fields.
+- **Large meshes**: tested up to 4 million cells (see [Large meshes](#large-meshes)).
 - **Remote**: the extension runs on the machine that holds the files (a workspace extension), so it is meant to work
   over Remote-SSH, WSL and dev containers (not tested yet).
 
@@ -63,7 +69,9 @@ cells are not drawn.
 **Catalyst types.** pycatalyticFoam writes one patch per catalyst mechanism (`catalyst`, or `catalyst_<name>` when there
 are several, for example from `set_catalysts`, `set_particle_catalysts`, `set_channel_catalysts` or `mix_catalysts`) and
 puts inert walls in `walls`. With **Solid color** each of these patches has its own color, shown next to its name in the
-Parts list. In a packed bed or a sphere reactor the vessel starts see-through, so the particles show in their catalyst
+Parts list. A catalyst patch named after an element (`catalyst_Pt`, `catalyst_Rh`, `catalyst_Ni`, ...) gets that element's
+Jmol color (Pt silver, Rh teal, Ni green, Cu copper, Au gold, ...); when two of them would look alike (Rh and Pd are both
+teal in Jmol) the later one is made lighter or darker, and the other patches take colors that are clearly different. In a packed bed or a sphere reactor the vessel starts see-through, so the particles show in their catalyst
 colors; inert particles belong to `walls` and are see-through with the vessel (click the color box of `walls` to make
 it solid). The `catalyst_<t>.vtp` file of `write_vtk` holds all catalytic faces in one surface without their type, so
 use the OpenFOAM layout to see the types.
@@ -78,6 +86,21 @@ reactor shape of `pycatalyticfoam.geometry` with several catalyst types: 2D and 
 axisymmetric and 3D tubes (also the half tube with a symmetry plane), 2D and 3D monoliths, spheres in 3D, on the axis
 and in a plane, and 2D and 3D packed beds, plus the 65k-cell snappyHexMesh sphere reactor.
 
+![Streamlines and arrows on a slice in a tube (synthetic swirling flow on a pycatalyticFoam tube mesh)](docs/images/streamlines.jpg)
+
+## Large meshes
+
+Measured on an Apple Silicon Mac with structured channels from `Reactor.channel` (ASCII OpenFOAM files):
+
+| Cells | Open in VS Code | Move the slice | Streamlines (40 lines) |
+|---|---|---|---|
+| 1 million | 3.3 s | 0.04–0.13 s | 0.35 s |
+| 4 million (808 MB of files) | 9.2 s | 0.1–0.3 s | 0.8 s |
+
+Only the boundary, the slice, the arrows and the streamlines are drawn, so rotating stays smooth at these sizes. Reading
+the 4-million-cell case needs about 1.3 GB of memory in the extension host for a moment; binary OpenFOAM files are read
+faster than ASCII ones.
+
 ## Using the viewer
 
 | Action | How |
@@ -90,6 +113,8 @@ and in a plane, and 2D and 3D packed beds, plus the 65k-cell snappyHexMesh spher
 | Read a value | Click on the surface or the slice |
 | Show only one patch | Double-click it in the Parts list (**Show all** restores the others) |
 | Make a patch see-through | Click its color box in the Parts list |
+| Arrows and streamlines | **Vectors** section: pick the field (`U`), tick **Arrows** or **Streamlines**; the sliders set the arrow size and the number of lines |
+| Save or copy the picture, save CSV | **Export** section (the **PNG** button in the toolbar saves with the same settings) |
 
 ## Settings
 

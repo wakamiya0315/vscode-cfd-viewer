@@ -2,12 +2,13 @@
 
 import * as THREE from "three";
 import type { Association, FieldInfo, HostMessage, MeshPayload, PartPayload, StepInfo, ViewMessage, ViewerSettings } from "../src/shared/protocol";
-import { COLORMAP_NAMES, lut, PATCH_COLORS } from "./colormaps";
+import { assignPatchColors, COLORMAP_NAMES, lut } from "./colormaps";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import {
   buildCellFaces,
+  cellRange,
   buildOutline,
   buildSlice,
   buildSurface,
@@ -21,6 +22,8 @@ import {
   type SliceGeom,
   type SurfaceGeom,
 } from "./geometry";
+import { cellCenter, cellPoints, pointVectors, sample, seedsOnFaces, Tracer, volumeCells, type Seed, type Streamlines } from "./flow";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { View3D, type ViewDir } from "./view3d";
 
 declare function acquireVsCodeApi(): { postMessage(m: ViewMessage): void };
@@ -107,8 +110,15 @@ interface PartView {
   group: THREE.Group;
   patches: PatchView[];
   cellFaces: CellFaces | null;
+  /** Cell extents along the slice axes (built when first needed). */
+  ranges: ({ lo: Float32Array; hi: Float32Array } | undefined)[];
   slice: SliceView | null;
   field: LoadedField | null;
+  /** Vector field for arrows and streamlines. */
+  vec: LoadedField | null;
+  tracer: Tracer | null;
+  arrows: THREE.InstancedMesh | null;
+  stream: { line: LineSegments2; data: Streamlines; colors: Float32Array } | null;
 }
 
 const SOLID = "";
@@ -133,12 +143,26 @@ const state = {
   hidden: new Set<string>(),
   /** Patches drawn see-through, so that what is inside shows. */
   ghost: new Set<string>(),
+  patchColors: new Map<string, [number, number, number]>(),
+  flow: {
+    field: null as string | null,
+    arrows: false,
+    arrowScale: 1,
+    maxArrows: 3000,
+    lines: false,
+    seeds: 40,
+    seedFrom: "inflow" as "inflow" | "slice",
+    /** Plain white or black (stands out on the colored surfaces), or colored like the surfaces. */
+    color: "plain" as "plain" | "field",
+  },
   playing: false,
   settings: { background: "theme", colormap: "Turbo", zoomSpeed: 1 } as ViewerSettings,
   firstStep: true,
   warnings: [] as string[],
   thinAxis: null as number | null,
   pendingFields: 0,
+  /** Duration of the last rebuilds in ms (for checking large meshes). */
+  timings: { slice: 0, arrows: 0, lines: 0 },
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -202,6 +226,88 @@ document.getElementById("app")!.append(
         h("div", { class: "row" }, h("input", { id: "slicePos", type: "range", min: 0, max: 1000, value: 500 }), h("span", { id: "slicePosLabel", class: "mono" })),
         checkbox("sliceClip", "Clip surface at slice", true),
       ),
+      h(
+        "section",
+        { id: "vectorSection", class: "hidden" },
+        h("h2", {}, "Vectors"),
+        h("div", { class: "row" }, h("label", {}, "Field"), h("select", { id: "vecField" })),
+        h(
+          "div",
+          { class: "row" },
+          checkbox("arrowsOn", "Arrows", false),
+          h("input", { id: "arrowSize", type: "range", min: -20, max: 20, value: 0, title: "Arrow size" }),
+        ),
+        h(
+          "div",
+          { class: "row" },
+          checkbox("linesOn", "Streamlines", false),
+          h("input", { id: "lineCount", type: "range", min: 5, max: 500, step: 5, value: 40, title: "Number of streamlines" }),
+          h("span", { id: "lineCountLabel", class: "mono" }, "40"),
+        ),
+        h(
+          "div",
+          { class: "row" },
+          h("label", {}, "Seeds"),
+          h(
+            "select",
+            { id: "seedFrom", title: "Where streamlines start" },
+            h("option", { value: "inflow" }, "Inflow boundary"),
+            h("option", { value: "slice" }, "Slice plane"),
+          ),
+        ),
+        h(
+          "div",
+          { class: "row" },
+          h("label", {}, "Color"),
+          h(
+            "select",
+            { id: "flowColor", title: "Color of arrows and streamlines" },
+            h("option", { value: "plain" }, "White / black"),
+            h("option", { value: "field" }, "Shown field"),
+          ),
+        ),
+      ),
+      section(
+        "Export",
+        h(
+          "div",
+          { class: "row" },
+          h("label", {}, "Image"),
+          h(
+            "select",
+            { id: "imgScale", title: "Resolution of saved and copied images" },
+            h("option", { value: "1" }, "Screen"),
+            h("option", { value: "2" }, "2× screen"),
+            h("option", { value: "4" }, "4× screen"),
+          ),
+        ),
+        checkbox("imgTransparent", "Transparent background", false),
+        h(
+          "div",
+          { class: "row" },
+          h("button", { id: "savePng", class: "small", title: "Save the view as a PNG file" }, "Save PNG"),
+          h("button", { id: "copyPng", class: "small", title: "Copy the view to the clipboard" }, "Copy image"),
+        ),
+        h(
+          "div",
+          { class: "row" },
+          h("label", {}, "CSV"),
+          h(
+            "select",
+            { id: "csvScope", title: "Rows of the CSV file" },
+            h("option", { value: "cells" }, "Cells"),
+            h("option", { value: "faces" }, "Boundary faces"),
+            h("option", { value: "slice" }, "Cells on the slice"),
+          ),
+          h(
+            "select",
+            { id: "csvFields", title: "Columns of the CSV file" },
+            h("option", { value: "shown" }, "Shown field"),
+            h("option", { value: "all" }, "All fields"),
+          ),
+        ),
+        h("div", { class: "row" }, h("button", { id: "saveCsv", class: "small", title: "Save the data of this time step as CSV" }, "Save CSV")),
+      ),
       section("Info", h("div", { id: "info", class: "info" }), h("div", { id: "probe", class: "info probe" }), h("div", { id: "warnings", class: "warnings" })),
     ),
     h(
@@ -262,7 +368,8 @@ window.addEventListener("unhandledrejection", (e) => {
 view.onAfterRender = () => drawLegend();
 // The clipped half is always the one on the camera's side of the slice, so the cut stays visible.
 view.onBeforeRender = (camera) => {
-  outlineMat.resolution.set(view.renderer.domElement.clientWidth, view.renderer.domElement.clientHeight);
+  const cw = view.renderer.domElement.clientWidth, ch = view.renderer.domElement.clientHeight;
+  for (const m of [outlineMat, streamMat, streamTopMat]) m.resolution.set(cw, ch);
   if (!(state.slice.on && state.slice.clip)) return;
   const axis = state.slice.axis;
   const d = sliceOffset();
@@ -394,6 +501,8 @@ function onStep(index: number, payloads: PartPayload[], warnings: string[]): voi
     if (prev && prev.meshId === mesh.id) {
       prev.fields = p.fields;
       prev.field = null;
+      prev.vec = null;
+      prev.tracer = null;
       old.delete(p.name);
       next.push(prev);
     } else {
@@ -408,6 +517,7 @@ function onStep(index: number, payloads: PartPayload[], warnings: string[]): voi
   const used = new Set(next.map((p) => p.meshId));
   for (const id of [...state.meshCache.keys()]) if (!used.has(id)) state.meshCache.delete(id);
 
+  assignColors();
   updateBounds();
   updateOutlines();
   if (state.firstStep) {
@@ -431,7 +541,9 @@ function onStep(index: number, payloads: PartPayload[], warnings: string[]): voi
   applyVisibility();
   if (state.slice.on) rebuildSlices();
   for (const p of fresh) recolorPart(p);
+  buildVectorFieldList();
   loadFieldForParts();
+  loadVectors();
   updateInfo();
   updateTimebar();
   view.requestRender();
@@ -443,10 +555,18 @@ function onStep(index: number, payloads: PartPayload[], warnings: string[]): voi
 
 function onField(m: Extract<HostMessage, { type: "field" }>): void {
   state.pendingFields = Math.max(0, state.pendingFields - 1);
-  if (m.step !== state.stepIndex || m.name !== state.fieldName) return;
+  if (m.step !== state.stepIndex) return;
   const part = state.parts[m.part];
   if (!part) return;
-  part.field = { name: m.name, components: m.components, association: m.association, values: m.values, patchValues: m.patchValues };
+  const loaded: LoadedField = { name: m.name, components: m.components, association: m.association, values: m.values, patchValues: m.patchValues };
+  if (m.name === state.flow.field && (state.flow.arrows || state.flow.lines) && part.vec?.name !== m.name) {
+    part.vec = loaded;
+    part.tracer = null;
+    updateFlowPart(part);
+    view.requestRender();
+  }
+  if (m.name !== state.fieldName) return;
+  part.field = loaded;
   if (state.autoRange) computeRange();
   recolorPart(part);
   if (state.autoRange) state.parts.forEach((p) => p !== part && recolorPart(p));
@@ -477,7 +597,7 @@ function buildPart(name: string, mesh: MeshPayload, fields: FieldInfo[], surface
     return { name: p.name, type: p.type, index, faces: p.faces, geom, surface, edges, colors, outline: null };
   });
   view.root.add(group);
-  return { name, meshId: mesh.id, mesh, fields, surfaceOnly, group, patches, cellFaces: null, slice: null, field: null };
+  return { name, meshId: mesh.id, mesh, fields, surfaceOnly, group, patches, cellFaces: null, ranges: [], slice: null, field: null, vec: null, tracer: null, arrows: null, stream: null };
 }
 
 function disposePart(p: PartView): void {
@@ -488,6 +608,8 @@ function disposePart(p: PartView): void {
     pv.outline?.line.geometry.dispose();
   }
   disposeSlice(p);
+  removeArrows(p);
+  removeStream(p);
 }
 
 /** Builds (or drops) the edge-on lines of every patch for the current thin axis. */
@@ -553,12 +675,15 @@ function isoDirection(): THREE.Vector3 {
   return d;
 }
 
-/** Front and back planes of 2D and axisymmetric cases: neutral, so that the colored boundary lines stand out. */
-const PLANE_COLOR: [number, number, number] = [0.6, 0.63, 0.68];
-
 function patchColor(p: PartView, pv: PatchView): [number, number, number] {
-  if (pv.type === "empty" || pv.type === "wedge") return PLANE_COLOR;
-  return PATCH_COLORS[(state.parts.indexOf(p) * 3 + pv.index) % PATCH_COLORS.length];
+  return state.patchColors.get(patchKey(p, pv)) ?? [0.62, 0.62, 0.62];
+}
+
+/** Patch colors of the whole view (catalysts in their Jmol element colors, the others distinct from them). */
+function assignColors(): void {
+  const all = state.parts.flatMap((p) => p.patches.map((pv) => ({ key: patchKey(p, pv), name: pv.name, type: pv.type })));
+  const colors = assignPatchColors(all);
+  state.patchColors = new Map(all.map((a, i) => [a.key, colors[i]]));
 }
 
 function disposeSlice(p: PartView): void {
@@ -883,6 +1008,7 @@ function recolorPart(p: PartView): void {
     if (ol) (ol.line.geometry.getAttribute("instanceColorStart") as THREE.InterleavedBufferAttribute).data.needsUpdate = true;
   }
   if (p.slice) colorSlice(p, map);
+  colorFlow(p, map);
 }
 
 function colorSlice(p: PartView, map: (v: number, out: Float32Array, o: number) => void): void {
@@ -965,6 +1091,7 @@ function updateSlicePlane(): void {
 }
 
 function rebuildSlices(): void {
+  const t0 = performance.now();
   const axis = state.slice.axis;
   const n: [number, number, number] = [0, 0, 0];
   n[axis] = 1;
@@ -974,7 +1101,8 @@ function rebuildSlices(): void {
     disposeSlice(p);
     if (!state.slice.on || p.surfaceOnly || p.mesh.nVolumeCells === 0) continue;
     if (!p.cellFaces) p.cellFaces = buildCellFaces(p.mesh);
-    const geom = buildSlice(p.mesh, p.cellFaces, n, d);
+    const range = (p.ranges[axis] ??= cellRange(p.mesh, p.cellFaces, axis));
+    const geom = buildSlice(p.mesh, p.cellFaces, n, d, range);
     if (geom.triCell.length === 0) continue;
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(geom.positions, 3));
@@ -989,7 +1117,12 @@ function rebuildSlices(): void {
     p.slice = { geom, surface, edges, colors };
     colorSlice(p, map);
   }
+  state.timings.slice = performance.now() - t0;
   applyVisibility();
+  // Only what sits on the slice follows it: arrows in 3D, and streamlines seeded on the slice.
+  const arrows = state.flow.arrows && state.thinAxis === null;
+  const lines = state.flow.lines && state.flow.seedFrom === "slice";
+  if (arrows || lines) scheduleFlow({ arrows, lines });
 }
 
 let sliceTimer = 0;
@@ -1172,6 +1305,7 @@ function applySettings(s: ViewerSettings): void {
   $("viewport").style.background = backgroundSpec().css;
   $("viewport").classList.toggle("light-bg", backgroundIsLight());
   updateMaterials();
+  for (const p of state.parts) colorFlow(p, makeMapper());
   view.requestRender();
 }
 
@@ -1243,28 +1377,457 @@ function updateRangeInputs(): void {
   drawLegend();
 }
 
-function saveImage(): void {
-  const gl = view.snapshot();
+/** The view as an image: at the chosen resolution, over the background (unless transparent), with the legend. */
+function composeImage(): HTMLCanvasElement {
+  const scale = Number(($("imgScale") as HTMLSelectElement).value) || 1;
+  const transparent = ($("imgTransparent") as HTMLInputElement).checked;
+  const gl = view.snapshotAt(scale);
   const out = document.createElement("canvas");
   out.width = gl.width;
   out.height = gl.height;
   const ctx = out.getContext("2d")!;
-  const bg = backgroundSpec();
-  const grad = ctx.createLinearGradient(0, 0, 0, out.height);
-  grad.addColorStop(0, bg.top);
-  grad.addColorStop(1, bg.bottom);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, out.width, out.height);
+  if (!transparent) {
+    const bg = backgroundSpec();
+    const grad = ctx.createLinearGradient(0, 0, 0, out.height);
+    grad.addColorStop(0, bg.top);
+    grad.addColorStop(1, bg.bottom);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, out.width, out.height);
+  }
   ctx.drawImage(gl, 0, 0);
   const dpr = gl.width / Math.max(1, $("viewport").clientWidth);
   ctx.save();
   ctx.translate(0, out.height - 70 * dpr);
   paintLegend(ctx, out.width, 70 * dpr, dpr);
   ctx.restore();
-  const step = state.steps[state.stepIndex];
-  const base = `${state.title}${state.fieldName ? `_${state.fieldName}` : ""}${step && step.time !== null ? `_t${step.label}` : ""}`;
-  post({ type: "saveImage", dataUrl: out.toDataURL("image/png"), suggestedName: `${base.replace(/[^\w.\-()]+/g, "_")}.png` });
+  return out;
 }
+
+function exportName(suffix: string): string {
+  const step = state.steps[state.stepIndex];
+  const field = state.fieldName ? `_${state.fieldName}` : "";
+  const time = step && step.time !== null ? `_t${step.label}` : "";
+  return `${state.title}${field}${time}${suffix}`.replace(/[^\w.\-()]+/g, "_");
+}
+
+function saveImage(): void {
+  post({ type: "saveImage", dataUrl: composeImage().toDataURL("image/png"), suggestedName: exportName(".png") });
+}
+
+async function copyImage(): Promise<void> {
+  try {
+    const canvas = composeImage();
+    const blob = await new Promise<Blob>((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error("no image"))), "image/png"));
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    flash("Copied the view to the clipboard");
+  } catch (e) {
+    post({ type: "log", message: `copy image: ${String(e)}` });
+    flash("Copying images is not available here: use Save PNG");
+  }
+}
+
+function exportCsv(): void {
+  const scope = ($("csvScope") as HTMLSelectElement).value as "cells" | "faces" | "slice";
+  const fields = ($("csvFields") as HTMLSelectElement).value as "shown" | "all";
+  const shown = state.fieldName && state.fieldName !== SOLID ? state.fieldName : null;
+  let slice: { axis: number; position: number } | null = null;
+  if (scope === "slice") {
+    if (!state.slice.on) {
+      flash("Show the slice first (Slice → Show slice)");
+      return;
+    }
+    const origin = state.parts[0]?.mesh.origin ?? [0, 0, 0];
+    slice = { axis: state.slice.axis, position: sliceOffset() + origin[state.slice.axis] };
+  }
+  const what = fields === "all" ? "_all" : "";
+  const name = `${state.title}${fields === "shown" && shown ? `_${shown}` : what}${(() => {
+    const step = state.steps[state.stepIndex];
+    return step && step.time !== null ? `_t${step.label}` : "";
+  })()}_${scope}.csv`.replace(/[^\w.\-()]+/g, "_");
+  post({ type: "exportCsv", step: state.stepIndex, scope, fields, shown, slice, suggestedName: name });
+}
+
+let flashTimer = 0;
+function flash(message: string): void {
+  setBusy(message);
+  clearTimeout(flashTimer);
+  flashTimer = window.setTimeout(() => setBusy(null), 1800);
+}
+
+$("savePng").addEventListener("click", saveImage);
+$("copyPng").addEventListener("click", () => void copyImage());
+$("saveCsv").addEventListener("click", exportCsv);
+
+// ---------------------------------------------------------------------------------------------
+// Vectors: arrows and streamlines
+
+// Unit arrow along +y from 0 to 1: shaft and head.
+const ARROW_GEOM = (() => {
+  const shaft = new THREE.CylinderGeometry(0.035, 0.035, 0.7, 10).translate(0, 0.35, 0);
+  const head = new THREE.ConeGeometry(0.1, 0.3, 14).translate(0, 0.85, 0);
+  return mergeGeometries([shaft, head])!;
+})();
+const arrowMat = new THREE.MeshPhongMaterial({ color: 0xffffff, shininess: 20 });
+// 2D cases: the arrows and lines lie inside the one-cell-thick slab, behind its front plane, so they are drawn on top.
+const arrowTopMat = arrowMat.clone();
+arrowTopMat.depthTest = false;
+const streamMat = new LineMaterial({ vertexColors: true, linewidth: 2, worldUnits: false });
+const streamTopMat = new LineMaterial({ vertexColors: true, linewidth: 2, worldUnits: false, depthTest: false });
+
+function contrastColor(): [number, number, number] {
+  return backgroundIsLight() ? [0.15, 0.15, 0.17] : [0.95, 0.95, 0.97];
+}
+
+function buildVectorFieldList(): void {
+  const vectors = allFields().filter((f) => f.components === 3);
+  $("vectorSection").classList.toggle("hidden", vectors.length === 0);
+  if (!vectors.length) return;
+  if (!vectors.some((f) => f.name === state.flow.field)) state.flow.field = (vectors.find((f) => f.name === "U") ?? vectors[0]).name;
+  const sel = $("vecField") as HTMLSelectElement;
+  sel.replaceChildren(...vectors.map((f) => h("option", { value: f.name }, f.name)));
+  sel.value = state.flow.field!;
+}
+
+/** Requests the vector field of every part that has it, when arrows or streamlines are on. */
+function loadVectors(): void {
+  if (!(state.flow.arrows || state.flow.lines) || !state.flow.field) {
+    updateFlow();
+    return;
+  }
+  const name = state.flow.field;
+  state.parts.forEach((p, i) => {
+    if (p.vec?.name !== name && p.field?.name === name) {
+      // Already loaded for coloring.
+      p.vec = p.field;
+      p.tracer = null;
+    }
+    if (p.vec?.name === name) {
+      updateFlowPart(p);
+      return;
+    }
+    p.vec = null;
+    p.tracer = null;
+    if (p.surfaceOnly || !p.mesh.nVolumeCells || !p.fields.some((f) => f.name === name && f.components === 3)) {
+      updateFlowPart(p);
+      return;
+    }
+    // The same field is on its way for coloring: onField takes it for the vectors too.
+    if (state.fieldName === name && !p.field) return;
+    state.pendingFields++;
+    post({ type: "requestField", step: state.stepIndex, part: i, name });
+  });
+}
+
+let flowTimer = 0;
+const flowPending = { arrows: false, lines: false };
+function scheduleFlow(what = { arrows: true, lines: true }): void {
+  flowPending.arrows ||= what.arrows;
+  flowPending.lines ||= what.lines;
+  clearTimeout(flowTimer);
+  flowTimer = window.setTimeout(() => {
+    const map = makeMapper();
+    for (const p of state.parts) {
+      if (flowPending.arrows) buildArrows(p);
+      if (flowPending.lines) buildStreamlines(p);
+      colorFlow(p, map);
+    }
+    flowPending.arrows = flowPending.lines = false;
+    view.requestRender();
+  }, 120);
+}
+
+function updateFlow(): void {
+  for (const p of state.parts) updateFlowPart(p);
+  view.requestRender();
+}
+
+function updateFlowPart(p: PartView): void {
+  buildArrows(p);
+  buildStreamlines(p);
+  colorFlow(p, makeMapper());
+}
+
+function removeArrows(p: PartView): void {
+  if (!p.arrows) return;
+  p.group.remove(p.arrows);
+  p.arrows.dispose();
+  p.arrows = null;
+}
+
+function removeStream(p: PartView): void {
+  if (!p.stream) return;
+  p.group.remove(p.stream.line);
+  p.stream.line.geometry.dispose();
+  p.stream = null;
+}
+
+/** Vector of cell c (cell data, or the mean of its points for point data). */
+function cellVector(p: PartView, c: number, out: number[], pts: Int32Array): void {
+  const f = p.vec!;
+  if (f.association === "cell") {
+    for (let a = 0; a < 3; a++) out[a] = f.values[c * 3 + a];
+    return;
+  }
+  const n = cellPoints(p.mesh, p.cellFaces!, c, pts);
+  out[0] = out[1] = out[2] = 0;
+  for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) out[a] += f.values[pts[i] * 3 + a] / n;
+}
+
+/** Cells on the slice plane (3D) or all cells (2D) where arrows go, and the plane to put them on. */
+function arrowCells(p: PartView): { cells: Int32Array; plane: { axis: number; d: number } | null } | null {
+  if (state.thinAxis !== null) return { cells: volumeCells(p.mesh, p.cellFaces!), plane: null };
+  if (!p.slice) return null;
+  const cells = Int32Array.from(new Set(p.slice.geom.triCell));
+  return { cells, plane: { axis: state.slice.axis, d: sliceOffset() } };
+}
+
+function buildArrows(p: PartView): void {
+  const t0 = performance.now();
+  removeArrows(p);
+  if (!state.flow.arrows || !p.vec || p.surfaceOnly || !p.mesh.nVolumeCells) return;
+  if (!p.cellFaces) p.cellFaces = buildCellFaces(p.mesh);
+  const where = arrowCells(p);
+  if (!where || !where.cells.length) return;
+  const cells = sample(where.cells, state.flow.maxArrows);
+  // Spacing of the arrows: the area they cover shared among them.
+  const size = dataBox.getSize(new THREE.Vector3()).toArray();
+  const flat = where.plane ? where.plane.axis : state.thinAxis!;
+  const area = size.reduce((acc, v, a) => (a === flat ? acc : acc * Math.max(v, 1e-30)), 1);
+  const spacing = Math.sqrt(area / where.cells.length) * Math.sqrt(where.cells.length / cells.length);
+  const pts = new Int32Array(256);
+  const v = [0, 0, 0];
+  const centers = new Float32Array(cells.length * 3);
+  const vecs = new Float32Array(cells.length * 3);
+  let vmax = 0;
+  const c3 = [0, 0, 0];
+  for (let i = 0; i < cells.length; i++) {
+    cellCenter(p.mesh, p.cellFaces, cells[i], c3, pts);
+    if (where.plane) c3[where.plane.axis] = where.plane.d;
+    centers.set(c3, i * 3);
+    cellVector(p, cells[i], v, pts);
+    vecs.set(v, i * 3);
+    vmax = Math.max(vmax, Math.hypot(v[0], v[1], v[2]));
+  }
+  if (!(vmax > 0)) return;
+  const mesh = new THREE.InstancedMesh(ARROW_GEOM, state.thinAxis !== null ? arrowTopMat : arrowMat, cells.length);
+  mesh.renderOrder = 5;
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const dir = new THREE.Vector3();
+  const pos = new THREE.Vector3();
+  const scl = new THREE.Vector3();
+  for (let i = 0; i < cells.length; i++) {
+    dir.set(vecs[i * 3], vecs[i * 3 + 1], vecs[i * 3 + 2]);
+    const mag = dir.length();
+    const len = mag > 0 ? 0.9 * spacing * state.flow.arrowScale * (mag / vmax) : 0;
+    if (mag > 0) q.setFromUnitVectors(up, dir.divideScalar(mag));
+    pos.set(centers[i * 3], centers[i * 3 + 1], centers[i * 3 + 2]);
+    // Centre the arrow on the cell centre.
+    if (mag > 0) pos.addScaledVector(dir, -0.5 * len);
+    scl.setScalar(len);
+    m4.compose(pos, q, scl);
+    mesh.setMatrixAt(i, m4);
+  }
+  mesh.userData = { vecs, cells };
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingSphere();
+  p.group.add(mesh);
+  p.arrows = mesh;
+  state.timings.arrows = performance.now() - t0;
+}
+
+/** Boundary faces where the flow enters the domain (velocity against the outward normal). */
+function inflowFaces(p: PartView): Int32Array {
+  const f = p.vec!;
+  const { faceOffsets: fo, faceVerts: fv, points: P, owner } = p.mesh;
+  const out: number[] = [];
+  const v = [0, 0, 0];
+  const pts = new Int32Array(256);
+  for (const pv of p.patches) {
+    if (pv.type === "empty" || pv.type === "wedge" || /^symmetry/.test(pv.type)) continue;
+    const pvals = f.association === "cell" ? (f.patchValues?.[pv.index] ?? null) : null;
+    for (let i = 0; i < pv.faces.length; i++) {
+      const face = pv.faces[i];
+      if (pvals) for (let a = 0; a < 3; a++) v[a] = pvals[i * 3 + a];
+      else if (f.association === "cell") for (let a = 0; a < 3; a++) v[a] = f.values[owner[face] * 3 + a];
+      else cellVector(p, owner[face], v, pts);
+      let nx = 0, ny = 0, nz = 0;
+      const s0 = fo[face], m = fo[face + 1] - s0;
+      for (let j = 0; j < m; j++) {
+        const a = fv[s0 + j] * 3, b = fv[s0 + ((j + 1) % m)] * 3;
+        nx += (P[a + 1] - P[b + 1]) * (P[a + 2] + P[b + 2]);
+        ny += (P[a + 2] - P[b + 2]) * (P[a] + P[b]);
+        nz += (P[a] - P[b]) * (P[a + 1] + P[b + 1]);
+      }
+      if (v[0] * nx + v[1] * ny + v[2] * nz < 0) out.push(face);
+    }
+  }
+  return Int32Array.from(out);
+}
+
+function buildStreamlines(p: PartView): void {
+  const tStart = performance.now();
+  removeStream(p);
+  if (!state.flow.lines || !p.vec || p.surfaceOnly || !p.mesh.nVolumeCells) return;
+  if (!p.cellFaces) p.cellFaces = buildCellFaces(p.mesh);
+  const cf = p.cellFaces;
+  if (!p.tracer) {
+    const pointVel = p.vec.association === "point" ? p.vec.values : pointVectors(p.mesh, cf, p.vec.values, 3);
+    p.tracer = new Tracer(p.mesh, cf, pointVel, state.thinAxis);
+  }
+  const n = state.flow.seeds;
+  let seeds: Seed[] = [];
+  let both = false;
+  if (state.flow.seedFrom === "inflow") {
+    const faces = inflowFaces(p);
+    if (faces.length) seeds = seedsOnFaces(p.mesh, faces, n, state.thinAxis);
+  }
+  if (!seeds.length) {
+    // From cells on the slice plane (or anywhere when there is no slice), in both directions.
+    both = true;
+    const cells = sample(p.slice ? Int32Array.from(new Set(p.slice.geom.triCell)) : volumeCells(p.mesh, cf), n, 3);
+    const pts = new Int32Array(256);
+    for (const c of cells) {
+      const x: [number, number, number] = [0, 0, 0];
+      cellCenter(p.mesh, cf, c, x, pts);
+      if (p.slice) x[state.slice.axis] = sliceOffset();
+      seeds.push({ x, cell: c });
+    }
+  }
+  const t0 = performance.now();
+  const data = p.tracer.trace(seeds, { maxSteps: 3000, both, stepFraction: 0.3 });
+  const nLines = data.lineStart.length - 1;
+  if (!nLines) return;
+  const nSeg = data.cells.length - nLines;
+  const segPos = new Float32Array(nSeg * 6);
+  let k = 0;
+  for (let l = 0; l < nLines; l++)
+    for (let i = data.lineStart[l]; i + 1 < data.lineStart[l + 1]; i++, k++) {
+      segPos.set(data.positions.subarray(i * 3, i * 3 + 3), k * 6);
+      segPos.set(data.positions.subarray(i * 3 + 3, i * 3 + 6), k * 6 + 3);
+    }
+  const g = new LineSegmentsGeometry();
+  g.setPositions(segPos);
+  const colors = new Float32Array(nSeg * 6);
+  g.setColors(colors);
+  const line = new LineSegments2(g, state.thinAxis !== null ? streamTopMat : streamMat);
+  line.renderOrder = 4;
+  p.group.add(line);
+  p.stream = { line, data, colors };
+  state.timings.lines = performance.now() - tStart;
+  post({ type: "log", message: `streamlines: ${nLines} lines, ${data.cells.length} points in ${Math.round(performance.now() - t0)} ms` });
+}
+
+/** Colors of arrows and streamlines: by the shown field (the legend applies), or plain when coloring is solid. */
+function colorFlow(p: PartView, map: (v: number, out: Float32Array, o: number) => void): void {
+  if (!p.arrows && !p.stream) return;
+  const f = p.field;
+  const comp = state.component;
+  const sameField = !!f && f.name === p.vec?.name;
+  const plain = contrastColor();
+  const tmp = new Float32Array(3);
+  const vecValue = (vx: number, vy: number, vz: number) => (comp < 0 ? Math.hypot(vx, vy, vz) : [vx, vy, vz][comp]);
+  const pts = new Int32Array(256);
+  const cellValue = (c: number): number => {
+    if (!f) return NaN;
+    if (f.association === "cell") return componentValue(f.values, c, f.components, comp);
+    const n = cellPoints(p.mesh, p.cellFaces!, c, pts);
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += componentValue(f.values, pts[i], f.components, comp);
+    return sum / Math.max(1, n);
+  };
+  const byField = state.flow.color === "field" && !!f && state.fieldName !== SOLID;
+  if (p.arrows) {
+    const vecs = p.arrows.userData.vecs as Float32Array;
+    const arrowCells = p.arrows.userData.cells as Int32Array;
+    const col = new THREE.Color();
+    for (let i = 0; i < p.arrows.count; i++) {
+      if (byField && sameField) map(vecValue(vecs[i * 3], vecs[i * 3 + 1], vecs[i * 3 + 2]), tmp, 0);
+      else if (byField) map(cellValue(arrowCells[i]), tmp, 0);
+      else tmp.set(plain);
+      p.arrows.setColorAt(i, col.setRGB(tmp[0], tmp[1], tmp[2]));
+    }
+    if (p.arrows.instanceColor) p.arrows.instanceColor.needsUpdate = true;
+  }
+  if (p.stream) {
+    const { data, colors } = p.stream;
+    const nLines = data.lineStart.length - 1;
+    const vertexColor = (i: number) => {
+      if (byField && sameField) map(vecValue(data.velocity[i * 3], data.velocity[i * 3 + 1], data.velocity[i * 3 + 2]), tmp, 0);
+      else if (byField) map(cellValue(data.cells[i]), tmp, 0);
+      else tmp.set(plain);
+    };
+    let k = 0;
+    for (let l = 0; l < nLines; l++)
+      for (let i = data.lineStart[l]; i + 1 < data.lineStart[l + 1]; i++, k++) {
+        vertexColor(i);
+        colors.set(tmp, k * 6);
+        vertexColor(i + 1);
+        colors.set(tmp, k * 6 + 3);
+      }
+    (p.stream.line.geometry.getAttribute("instanceColorStart") as THREE.InterleavedBufferAttribute).data.needsUpdate = true;
+  }
+}
+
+/** 3D: what lies inside is hidden by the boundary, so arrows need the slice plane and streamlines a see-through boundary. */
+function prepareFlowView(kind: "arrows" | "lines"): void {
+  if (state.thinAxis !== null) return;
+  if (kind === "arrows" && !state.slice.on) {
+    state.slice.on = true;
+    ($("sliceOn") as HTMLInputElement).checked = true;
+    updateMaterials();
+    rebuildSlices();
+  }
+  if (kind === "lines" && state.ghost.size === 0) {
+    for (const p of state.parts) for (const pv of p.patches) if (pv.faces.length && pv.type !== "empty" && pv.type !== "wedge") state.ghost.add(patchKey(p, pv));
+    buildTree();
+    applyVisibility();
+  }
+}
+
+onInput("vecField", "change", (el) => {
+  state.flow.field = el.value;
+  loadVectors();
+});
+onInput("arrowsOn", "change", (el) => {
+  state.flow.arrows = el.checked;
+  if (el.checked) prepareFlowView("arrows");
+  loadVectors();
+});
+onInput("arrowSize", "input", (el) => {
+  state.flow.arrowScale = 2 ** (Number(el.value) / 10);
+  for (const p of state.parts) {
+    buildArrows(p);
+    colorFlow(p, makeMapper());
+  }
+  view.requestRender();
+});
+onInput("linesOn", "change", (el) => {
+  state.flow.lines = el.checked;
+  if (el.checked) prepareFlowView("lines");
+  loadVectors();
+});
+onInput("lineCount", "input", (el) => {
+  state.flow.seeds = Number(el.value);
+  $("lineCountLabel").textContent = el.value;
+  scheduleFlow();
+});
+onInput("flowColor", "change", (el) => {
+  state.flow.color = el.value as "plain" | "field";
+  for (const p of state.parts) colorFlow(p, makeMapper());
+  view.requestRender();
+});
+onInput("seedFrom", "change", (el) => {
+  state.flow.seedFrom = el.value as "inflow" | "slice";
+  if (el.value === "slice" && !state.slice.on && state.thinAxis === null) {
+    state.slice.on = true;
+    ($("sliceOn") as HTMLInputElement).checked = true;
+    updateMaterials();
+    rebuildSlices();
+  }
+  scheduleFlow();
+});
 
 // ---------------------------------------------------------------------------------------------
 // Picking

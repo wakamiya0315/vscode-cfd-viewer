@@ -100,7 +100,30 @@ export interface SliceGeom {
  * Cuts every volume cell with the plane n·x = d. The cut polygon of a convex cell is ordered by angle
  * around its centroid and fan-triangulated.
  */
-export function buildSlice(mesh: MeshPayload, cf: CellFaces, n: [number, number, number], d: number): SliceGeom {
+/** Extent of every cell along one axis, so that slices normal to it only visit the cells they cut. */
+export function cellRange(mesh: MeshPayload, cf: CellFaces, axis: number): { lo: Float32Array; hi: Float32Array } {
+  const { points: P, faceOffsets: fo, faceVerts: fv } = mesh;
+  const lo = new Float32Array(mesh.nCells).fill(Infinity);
+  const hi = new Float32Array(mesh.nCells).fill(-Infinity);
+  for (let c = 0; c < mesh.nCells; c++)
+    for (let k = cf.start[c]; k < cf.start[c + 1]; k++) {
+      const f = cf.list[k];
+      for (let j = fo[f]; j < fo[f + 1]; j++) {
+        const v = P[fv[j] * 3 + axis];
+        if (v < lo[c]) lo[c] = v;
+        if (v > hi[c]) hi[c] = v;
+      }
+    }
+  return { lo, hi };
+}
+
+export function buildSlice(
+  mesh: MeshPayload,
+  cf: CellFaces,
+  n: [number, number, number],
+  d: number,
+  range?: { lo: Float32Array; hi: Float32Array },
+): SliceGeom {
   const { points: P, faceOffsets: fo, faceVerts: fv } = mesh;
   const nPts = P.length / 3;
   const dist = new Float32Array(nPts);
@@ -124,7 +147,7 @@ export function buildSlice(mesh: MeshPayload, cf: CellFaces, n: [number, number,
   const px: number[] = [], py: number[] = [], pz: number[] = [], ea: number[] = [], eb: number[] = [], et: number[] = [];
   const keys: number[] = [];
   for (let c = 0; c < mesh.nCells; c++) {
-    if (!isVolume[c]) continue;
+    if (!isVolume[c] || (range && (range.lo[c] > d || range.hi[c] < d))) continue;
     // Quick rejection using the signs of the cell's vertices.
     let neg = false, pos_ = false;
     for (let k = cf.start[c]; k < cf.start[c + 1] && !(neg && pos_); k++) {

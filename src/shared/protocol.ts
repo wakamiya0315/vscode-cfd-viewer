@@ -88,5 +88,15 @@ export type ViewMessage =
   | { type: "requestStep"; index: number; resend?: boolean }
   | { type: "requestField"; step: number; part: number; name: string }
   | { type: "saveImage"; dataUrl: string; suggestedName: string }
+  /** Export the data of a step as CSV (see src/core/csv.ts). */
+  | {
+      type: "exportCsv";
+      step: number;
+      scope: "cells" | "faces" | "slice";
+      fields: "shown" | "all";
+      shown: string | null;
+      slice: { axis: number; position: number } | null;
+      suggestedName: string;
+    }
   | { type: "reload" }
   | { type: "log"; message: string };

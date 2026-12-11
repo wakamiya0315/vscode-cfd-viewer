@@ -265,6 +265,35 @@ export class View3D {
     return ray.intersectObjects(objects, false);
   }
 
+  /**
+   * Picture rendered at `scale` times the current resolution (high-resolution export), as a new canvas. The scale is
+   * limited so that the image stays within the GPU's maximum size.
+   */
+  snapshotAt(scale: number): HTMLCanvasElement {
+    const r = this.renderer;
+    const base = r.getPixelRatio();
+    const gl = r.getContext();
+    const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
+    const maxDim = Math.min(dims[0], dims[1], gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number, 16384);
+    const css = Math.max(this.container.clientWidth, this.container.clientHeight, 1);
+    const s = Math.max(1, Math.min(scale, maxDim / (css * base)));
+    if (s !== 1) {
+      r.setPixelRatio(base * s);
+      this.resize();
+    }
+    this.renderNow();
+    const out = document.createElement("canvas");
+    out.width = r.domElement.width;
+    out.height = r.domElement.height;
+    out.getContext("2d")!.drawImage(r.domElement, 0, 0);
+    if (s !== 1) {
+      r.setPixelRatio(base);
+      this.resize();
+      this.renderNow();
+    }
+    return out;
+  }
+
   /** Current picture (WebGL canvas), rendered just now so that the drawing buffer is valid. */
   snapshot(): HTMLCanvasElement {
     this.renderNow();

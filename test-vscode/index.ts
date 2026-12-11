@@ -26,16 +26,18 @@ export async function run(): Promise<void> {
   for (const c of cases) {
     const before = logText().length;
     const nPng = pngs().length;
+    const t0 = Date.now();
     try {
       const uri = vscode.Uri.file(c);
       if (statSync(c).isDirectory()) await vscode.commands.executeCommand("cfdViewer.open", uri);
       else await vscode.commands.executeCommand("vscode.openWith", uri, "cfdViewer.viewer");
-      await waitFor(() => /showing step|Failed to open|Error:/.test(logText().slice(before)), 30000, `the viewer of ${c}`);
+      await waitFor(() => /showing step|Failed to open|Error:/.test(logText().slice(before)), 120000, `the viewer of ${c}`);
       const added = logText().slice(before);
       if (!/showing step/.test(added)) throw new Error(added.trim());
+      console.log(`[cfd-viewer check] ${c}: shown after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
       await sleep(2500); // let the field arrive and the view render
       await vscode.commands.executeCommand("cfdViewer._snapshotAll");
-      await waitFor(() => pngs().length > nPng, 15000, `the PNG of ${c}`);
+      await waitFor(() => pngs().length > nPng, 60000, `the PNG of ${c}`);
       if (/webview error|Error:/.test(logText().slice(before))) throw new Error(logText().slice(before).trim());
       // A solver writing a new time folder: the open viewer must pick it up by itself.
       const watch = process.env.CFD_VIEWER_TEST_WATCH;

@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { openDataset } from "./core/datasets";
 import { ViewerSession } from "./core/session";
+import { writeStream } from "./core/csv";
 import type { HostMessage, ViewMessage, ViewerSettings } from "./shared/protocol";
 
 const VIEW_TYPE = "cfdViewer.viewer";
@@ -138,6 +139,22 @@ async function attachViewer(context: vscode.ExtensionContext, panel: vscode.Webv
         await writeFile(target.fsPath, Buffer.from(base64, "base64"));
         log(`[${dataset.title}] saved ${target.fsPath}`);
         if (!TEST_DIR) void vscode.window.showInformationMessage(`Saved ${basename(target.fsPath)}`);
+        return target.fsPath;
+      },
+      saveCsv: async (suggestedName, fill) => {
+        const target = TEST_DIR
+          ? vscode.Uri.file(join(TEST_DIR, suggestedName))
+          : await vscode.window.showSaveDialog({
+              defaultUri: vscode.Uri.file(join(dataset.watchDir, suggestedName)),
+              filters: { "CSV table": ["csv"] },
+            });
+        if (!target) return null;
+        const rows = await vscode.window.withProgress(
+          { location: vscode.ProgressLocation.Notification, title: `Writing ${basename(target.fsPath)}` },
+          () => writeStream(target.fsPath, fill),
+        );
+        log(`[${dataset.title}] saved ${target.fsPath} (${rows} rows)`);
+        if (!TEST_DIR) void vscode.window.showInformationMessage(`Saved ${basename(target.fsPath)} (${rows.toLocaleString()} rows)`);
         return target.fsPath;
       },
     });
