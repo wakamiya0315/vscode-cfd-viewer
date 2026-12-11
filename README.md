@@ -4,7 +4,7 @@ View CFD results and meshes in 3D inside VS Code. It opens VTK and OpenFOAM data
 It is developed alongside [pycatalyticFoam](https://github.com/wakamiya0315/pycatalyticFoam) (catalytic reacting flows) and
 works for any solver that writes VTK or OpenFOAM files.
 
-> **Status:** early preview (v0.0.1). The basics of a CFD viewer are in place; see the [roadmap](#roadmap) for what comes next.
+> **Status:** early preview (v0.0.2). The basics of a CFD viewer are in place; see the [roadmap](#roadmap) for what comes next.
 
 ![CFD Viewer showing a cutaway of a 65k-cell reactor mesh with four catalyst spheres](docs/images/mesh-slice.jpg)
 
@@ -69,7 +69,9 @@ snappyHexMesh sphere reactor.
 
 | Action | How |
 |---|---|
-| Rotate / zoom / pan | Left drag / wheel or middle drag / right drag |
+| Rotate | Left drag |
+| Zoom | Mouse wheel, two-finger scroll or pinch on a trackpad, or middle drag (speed: `cfdViewer.zoomSpeed`) |
+| Pan | Right drag |
 | Reset the view | **⟲ Reset** or the `r` key |
 | Previous / next time step | ◀ ▶ buttons or the ←/→ keys |
 | Read a value | Click on the surface or the slice |
@@ -82,6 +84,7 @@ snappyHexMesh sphere reactor.
 | `cfdViewer.background` | `theme` | Background of the 3D view: `theme`, `dark`, `light`, `white` or `black`. |
 | `cfdViewer.colormap` | `Turbo` | Color map of new views. |
 | `cfdViewer.loadCompanionFiles` | `true` | When a numbered VTK file is opened, also load numbered files in the same folder with exactly the same times (such as `catalyst_<t>.vtp`). |
+| `cfdViewer.zoomSpeed` | `1` | Speed of zooming with the mouse wheel or a trackpad (2x per about 350 pixels of scrolling at 1). |
 
 ## Roadmap
 

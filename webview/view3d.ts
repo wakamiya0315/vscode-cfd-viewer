@@ -26,6 +26,8 @@ export class View3D {
   private radius = 1;
   onAfterRender: (() => void) | null = null;
   onBeforeRender: ((camera: THREE.Camera) => void) | null = null;
+  /** Multiplier for zooming with the wheel, a two-finger trackpad scroll or a pinch (setting cfdViewer.zoomSpeed). */
+  zoomSpeed = 1;
 
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false });
@@ -39,6 +41,10 @@ export class View3D {
     this.perspective.add(this.headlight);
     this.headlight.position.set(0.15, 0.2, 1);
     this.controls = this.makeControls();
+    // Wheel and trackpad zoom are handled here, not by TrackballControls, which turns a pixel of scrolling into only
+    // 0.03 % of zoom, so that a two-finger swipe on a trackpad barely moves the view. The listener runs in the capture
+    // phase on the container, so the controls (listening on the canvas) never get the event.
+    container.addEventListener("wheel", (e) => this.onWheel(e), { capture: true, passive: false });
     this.buildTriad();
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
@@ -59,6 +65,31 @@ export class View3D {
     c.target.copy(this.center);
     c.addEventListener("change", () => (this.dirty = true));
     return c;
+  }
+
+  private onWheel(e: WheelEvent): void {
+    e.preventDefault();
+    e.stopPropagation();
+    const px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.container.clientHeight : 1);
+    // A trackpad pinch arrives as a wheel event with ctrlKey and small deltas (Chromium sends about -100·ln(scale)),
+    // so it gets a rate that follows the fingers. A two-finger scroll or a mouse wheel zooms 2x per ~350 px.
+    const rate = (e.ctrlKey ? 0.01 : 0.002) * this.zoomSpeed;
+    this.zoomBy(Math.exp(THREE.MathUtils.clamp(px * rate, -0.5, 0.5)));
+  }
+
+  /** Moves the camera away from the target by `factor` (below 1 moves closer). */
+  zoomBy(factor: number): void {
+    if (!(factor > 0) || factor === 1) return;
+    if (this.camera === this.ortho) {
+      this.ortho.zoom = THREE.MathUtils.clamp(this.ortho.zoom / factor, 1e-4, 1e4);
+      this.ortho.updateProjectionMatrix();
+    } else {
+      const target = this.controls.target;
+      const eye = this.camera.position.clone().sub(target);
+      const dist = THREE.MathUtils.clamp(eye.length() * factor, this.radius * 1e-3, this.radius * 1e3);
+      this.camera.position.copy(target).addScaledVector(eye.normalize(), dist);
+    }
+    this.dirty = true;
   }
 
   requestRender(): void {

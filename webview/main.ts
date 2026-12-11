@@ -106,7 +106,7 @@ const state = {
   slice: { on: false, axis: 2, pos: 0.5, clip: true },
   hidden: new Set<string>(),
   playing: false,
-  settings: { background: "theme", colormap: "Turbo" } as ViewerSettings,
+  settings: { background: "theme", colormap: "Turbo", zoomSpeed: 1 } as ViewerSettings,
   firstStep: true,
   warnings: [] as string[],
   thinAxis: null as number | null,
@@ -1007,6 +1007,7 @@ function backgroundIsLight(): boolean {
 
 function applySettings(s: ViewerSettings): void {
   state.settings = s;
+  view.zoomSpeed = s.zoomSpeed > 0 ? s.zoomSpeed : 1;
   $("viewport").style.background = backgroundSpec().css;
   $("viewport").classList.toggle("light-bg", backgroundIsLight());
   updateMaterials();

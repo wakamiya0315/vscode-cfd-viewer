@@ -2,7 +2,7 @@
   "name": "cfd-viewer",
   "displayName": "CFD Viewer",
   "description": "View CFD results and meshes (VTK, OpenFOAM, pycatalyticFoam) in 3D inside VS Code.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "wakamiya0315",
   "license": "MIT",
   "author": {
@@ -155,6 +155,13 @@
           "type": "boolean",
           "default": true,
           "description": "When a numbered VTK file such as cells_0.5.vtu is opened, also load the other numbered files in the same folder that have exactly the same times (for example catalyst_0.5.vtp written by pycatalyticFoam) as extra parts."
+        },
+        "cfdViewer.zoomSpeed": {
+          "type": "number",
+          "default": 1,
+          "minimum": 0.1,
+          "maximum": 10,
+          "description": "Speed of zooming with the mouse wheel, a two-finger trackpad scroll or a trackpad pinch. 1 zooms 2x per about 350 pixels of scrolling; use 2 to zoom twice as fast, 0.5 for half as fast."
         }
       }
     }

@@ -10,6 +10,8 @@ export interface StepInfo {
 export interface ViewerSettings {
   background: string;
   colormap: string;
+  /** Multiplier for wheel and trackpad zoom. */
+  zoomSpeed: number;
 }
 
 export interface PatchPayload {

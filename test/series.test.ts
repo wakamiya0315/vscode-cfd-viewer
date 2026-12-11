@@ -90,7 +90,7 @@ test("session: mesh is sent once and reused across time steps", async () => {
   writeFields(root, "0.1");
   const ds = await openDataset(root);
   const sent: HostMessage[] = [];
-  const session = new ViewerSession(ds, { post: (m) => sent.push(m), settings: () => ({ background: "theme", colormap: "Turbo" }) });
+  const session = new ViewerSession(ds, { post: (m) => sent.push(m), settings: () => ({ background: "theme", colormap: "Turbo", zoomSpeed: 1 }) });
   await session.handle({ type: "ready" });
   assert.equal(sent[0].type, "init");
   await session.handle({ type: "requestStep", index: 0 });

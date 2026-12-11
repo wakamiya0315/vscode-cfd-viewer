@@ -90,7 +90,12 @@ class CfdEditorProvider implements vscode.CustomReadonlyEditorProvider {
 
 function readSettings(): ViewerSettings {
   const c = vscode.workspace.getConfiguration("cfdViewer");
-  return { background: c.get("background", "theme"), colormap: c.get("colormap", "Turbo") };
+  const zoom = Number(c.get("zoomSpeed", 1));
+  return {
+    background: c.get("background", "theme"),
+    colormap: c.get("colormap", "Turbo"),
+    zoomSpeed: Number.isFinite(zoom) && zoom > 0 ? zoom : 1,
+  };
 }
 
 async function attachViewer(context: vscode.ExtensionContext, panel: vscode.WebviewPanel, path: string): Promise<void> {

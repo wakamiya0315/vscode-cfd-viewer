@@ -86,7 +86,11 @@ const server = createServer(async (req, res) => {
         const ds = await openDataset(path, { loadCompanionFiles: url.searchParams.get("companions") !== "0" });
         entry.session = new ViewerSession(ds, {
           post,
-          settings: () => ({ background: url.searchParams.get("bg") || "dark", colormap: url.searchParams.get("cmap") || "Turbo" }),
+          settings: () => ({
+            background: url.searchParams.get("bg") || "dark",
+            colormap: url.searchParams.get("cmap") || "Turbo",
+            zoomSpeed: Number(url.searchParams.get("zoom")) || 1,
+          }),
           log: (s) => console.log(`[${ds.title}] ${s}`),
           saveImage: async (dataUrl, name) => {
             mkdirSync(shots, { recursive: true });
