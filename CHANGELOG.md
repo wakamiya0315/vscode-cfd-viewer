@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 (2026-12-18)
+
+- README links pycatalyticFoam at its public repository, ishikawa-group/pycatalyticFoam.
+
 ## 0.1.3 (2026-12-12)
 
 - README images at twice the resolution.
